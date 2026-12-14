@@ -20,6 +20,14 @@ function activate(api) {
     { id: "all", label: "全部" },
   ];
 
+  const VIEWS = [
+    { id: "search", label: "搜索" },
+    { id: "timeline", label: "消息历史" },
+  ];
+
+  const DEFAULT_VIEW = VIEWS.some((v) => v.id === api.settings.defaultView)
+    ? api.settings.defaultView
+    : "search";
   const DEFAULT_SCOPE = SCOPES.some((s) => s.id === api.settings.defaultScope)
     ? api.settings.defaultScope
     : "user-only";
@@ -29,6 +37,7 @@ function activate(api) {
   const REMEMBER_FILTERS = api.settings.rememberFilters !== false;
   const DEFAULT_INCLUDE_ARCHIVED = api.settings.includeArchived === true;
   const TOGGLE_SHORTCUT = api.settings.toggleShortcut ?? "Alt+KeyK";
+  const TIMELINE_SHORTCUT = api.settings.timelineShortcut ?? "Alt+KeyH";
   const OVERRIDE_CMD_K = api.settings.overrideCmdK !== false;
   const SHOW_SIDEBAR_ENTRY = api.settings.showSidebarEntry !== false;
   const JUMP_TO_MATCHED = api.settings.jumpToMatchedMessage !== false;
@@ -82,11 +91,16 @@ function activate(api) {
   }
 
   const PARSED_SHORTCUT = parseShortcut(TOGGLE_SHORTCUT);
+  const PARSED_TIMELINE_SHORTCUT = parseShortcut(TIMELINE_SHORTCUT);
   const ENTRY_SHORTCUT_LABEL = OVERRIDE_CMD_K ? "⌘K" : (PARSED_SHORTCUT?.label || "");
+  const TIMELINE_SHORTCUT_LABEL = PARSED_TIMELINE_SHORTCUT?.label || "";
 
   const ICONS = {
     search: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="7.1" cy="7.1" r="4.6"/><path d="M10.8 10.8L14 14"/></svg>',
     searchSm: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="7.1" cy="7.1" r="4.6"/><path d="M10.8 10.8L14 14"/></svg>',
+    clock: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.4l2.2 1.4"/></svg>',
+    copy: '<svg viewBox="0 0 16 16" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="7.8" height="7.8" rx="1.5"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></svg>',
+    check: '<svg viewBox="0 0 16 16" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>',
     close: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     user: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="2.6"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4"/></svg>',
     archive: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.8" width="11.6" height="3" rx="0.8"/><path d="M3.2 5.8v6.6a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8"/><path d="M6.4 8.8h3.2"/></svg>',
@@ -673,6 +687,249 @@ function activate(api) {
       35%  { box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.62), 0 0 18px rgba(14, 165, 233, 0.22); background-color: rgba(14, 165, 233, 0.10); }
       100% { box-shadow: 0 0 0 0 rgba(14, 165, 233, 0), 0 0 0 rgba(14, 165, 233, 0); background-color: transparent; }
     }
+
+    /* Sidebar inline history quick button */
+    .ss-e-hist {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: inherit;
+      opacity: 0.72;
+      background: color-mix(in srgb, currentColor 7%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 9%, transparent);
+      transition: opacity 110ms ease, background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ss-e-hist:hover, .ss-e-hist[data-active="1"] {
+      opacity: 1;
+      color: #0EA5E9;
+      background: color-mix(in srgb, #0EA5E9 14%, transparent);
+      border-color: color-mix(in srgb, #0EA5E9 36%, transparent);
+    }
+
+    /* Top view tabs (Search vs Message History Timeline) */
+    .ss-view-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      flex-shrink: 0;
+    }
+    .ss-view-tab {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3.5px 9px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ss-fg-muted);
+      white-space: nowrap;
+      transition: background-color 110ms ease, color 110ms ease;
+    }
+    .ss-view-tab:hover { color: var(--ss-fg); }
+    .ss-view-tab[data-active="1"] {
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      font-weight: 600;
+    }
+
+    /* Timeline project filter strip */
+    .ss-proj-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 14px;
+      border-bottom: 1px solid color-mix(in srgb, var(--ss-border) 65%, transparent);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .ss-proj-bar::-webkit-scrollbar { display: none; }
+    .ss-proj-bar[hidden] { display: none !important; }
+    .ss-proj-chip {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2.5px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ss-fg-muted);
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 100ms ease;
+    }
+    .ss-proj-chip:hover { color: var(--ss-fg); background: var(--ss-surface-hover); }
+    .ss-proj-chip[data-active="1"] {
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      border-color: var(--ss-accent-border);
+      font-weight: 600;
+    }
+    .ss-proj-chip-cnt {
+      font-size: 10px;
+      opacity: 0.65;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* Timeline day group header */
+    .ss-day-head {
+      position: sticky;
+      top: -8px;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 10px 4px;
+      margin: 4px 0 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ss-fg-muted);
+      background: color-mix(in srgb, var(--ss-bg) 92%, transparent);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-bottom: 1px solid color-mix(in srgb, var(--ss-border) 55%, transparent);
+    }
+    .ss-day-head:first-child { margin-top: 0; }
+    .ss-day-cnt {
+      font-weight: 500;
+      font-size: 10.5px;
+      color: var(--ss-fg-dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* Timeline message card */
+    .ss-tl-card {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 100ms ease, border-color 100ms ease;
+    }
+    .ss-tl-card:hover {
+      background: var(--ss-surface);
+      border-color: var(--ss-border);
+    }
+    .ss-tl-card[data-selected="1"] {
+      background: color-mix(in srgb, var(--ss-accent) 11%, var(--ss-surface));
+      border-color: var(--ss-accent-border);
+    }
+    .ss-tl-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .ss-tl-clock {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ss-accent);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ss-tl-session {
+      flex: 1;
+      min-width: 0;
+      font-size: 11.5px;
+      color: var(--ss-fg-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ss-tl-session mark, .ss-tl-body mark {
+      background: var(--ss-mark-bg);
+      color: var(--ss-mark-fg);
+      border-radius: 3px;
+      padding: 0 2px;
+      font-weight: 600;
+    }
+    .ss-tl-body {
+      font-size: 12.8px;
+      line-height: 1.48;
+      color: var(--ss-fg);
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .ss-copy-btn {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      color: var(--ss-fg-muted);
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      opacity: 0;
+      transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ss-tl-card:hover .ss-copy-btn,
+    .ss-tl-card[data-selected="1"] .ss-copy-btn,
+    .ss-copy-btn[data-copied="1"] {
+      opacity: 1;
+    }
+    .ss-copy-btn:hover {
+      background: var(--ss-surface-hover);
+      color: var(--ss-fg);
+    }
+    .ss-copy-btn[data-copied="1"] {
+      color: #22C55E;
+      border-color: rgba(34, 197, 94, 0.42);
+      background: rgba(34, 197, 94, 0.14);
+    }
+
+    .ss-load-more {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+      padding: 8px 12px;
+      border-radius: 9px;
+      text-align: center;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      border: 1px solid var(--ss-accent-border);
+      transition: filter 110ms ease;
+    }
+    .ss-load-more:hover { filter: brightness(1.08); }
   `);
 
   // ---- Bridge helpers ----
@@ -1540,6 +1797,7 @@ function activate(api) {
   }
 
   let isOpen = false;
+  let activeView = DEFAULT_VIEW; // "search" | "timeline"
   let scope = loadInitialFilter("scope", DEFAULT_SCOPE, new Set(SCOPES.map((s) => s.id)));
   let timeRange = loadInitialFilter("timeRange", DEFAULT_TIME_RANGE, new Set(TIME_RANGES.map((r) => r.id)));
   let includeArchived = loadInitialFilter("includeArchived", DEFAULT_INCLUDE_ARCHIVED, null);
@@ -1547,6 +1805,30 @@ function activate(api) {
   let isComposing = false;
   let selectedIdx = 0;
   let expandedSessions = new Set();
+
+  // Timeline state
+  const TIMELINE_BATCH_SESSIONS = 60;
+  const TIMELINE_PAGE_MESSAGES = 60;
+  let timelineProjectFilter = ""; // "" means all projects
+  let timelineAllMessages = []; // flat reverse-chronological list of all loaded human prompts within timeRange
+  let timelineVisibleList = []; // after project & keyword filter, capped by timelineDisplayLimit
+  let timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
+  let timelineSessionsPool = []; // eligible sessions in current timeRange
+  let timelineScannedCount = 0;
+  let timelineCacheHits = 0;
+  let lastTimelineStats = {
+    timeRange,
+    includeArchived,
+    projectFilter: "",
+    query: "",
+    sinceMs: null,
+    eligibleSessions: 0,
+    scannedSessions: 0,
+    cacheHits: 0,
+    totalMessages: 0,
+    filteredMessages: 0,
+    elapsedMs: 0,
+  };
 
   let searchSeq = 0;
   let debounceTimer = null;
@@ -1582,7 +1864,7 @@ function activate(api) {
   modalEl.className = "ss-modal";
   modalEl.setAttribute("role", "dialog");
   modalEl.setAttribute("aria-modal", "true");
-  modalEl.setAttribute("aria-label", "增强搜索");
+  modalEl.setAttribute("aria-label", "增强搜索与消息历史");
 
   // Input row
   const inputRow = document.createElement("div");
@@ -1610,8 +1892,22 @@ function activate(api) {
     query = "";
     clearBtn.hidden = true;
     inputEl.focus();
-    triggerSearch(true);
+    triggerActiveView(true);
   });
+
+  const viewTabs = document.createElement("div");
+  viewTabs.className = "ss-view-tabs";
+  const viewTabBtns = new Map();
+  for (const v of VIEWS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ss-view-tab";
+    b.innerHTML = (v.id === "timeline" ? `${ICONS.clock}` : `${ICONS.searchSm}`) + `<span>${v.label}</span>`;
+    b.title = v.id === "search" ? "搜索模式 (⌘1)" : `消息历史时间线 (⌘2${TIMELINE_SHORTCUT_LABEL ? ` / ${TIMELINE_SHORTCUT_LABEL}` : ""})`;
+    b.addEventListener("click", () => setView(v.id));
+    viewTabs.appendChild(b);
+    viewTabBtns.set(v.id, b);
+  }
 
   const nativeBtn = document.createElement("button");
   nativeBtn.type = "button";
@@ -1623,6 +1919,7 @@ function activate(api) {
   inputRow.appendChild(inputIco);
   inputRow.appendChild(inputEl);
   inputRow.appendChild(clearBtn);
+  inputRow.appendChild(viewTabs);
   inputRow.appendChild(nativeBtn);
   modalEl.appendChild(inputRow);
 
@@ -1666,10 +1963,16 @@ function activate(api) {
     includeArchived = !includeArchived;
     if (REMEMBER_FILTERS) api.storage.set("includeArchived", includeArchived);
     syncFilterControls();
-    triggerSearch(true);
+    triggerActiveView(true);
   });
   filterRow.appendChild(archivedBtn);
   modalEl.appendChild(filterRow);
+
+  // Timeline project filter strip (shown only in timeline view when >= 2 projects exist)
+  const projBarEl = document.createElement("div");
+  projBarEl.className = "ss-proj-bar";
+  projBarEl.hidden = true;
+  modalEl.appendChild(projBarEl);
 
   // Status bar
   const statusBar = document.createElement("div");
@@ -1704,20 +2007,45 @@ function activate(api) {
   // Footer
   const footerEl = document.createElement("div");
   footerEl.className = "ss-footer";
-  footerEl.innerHTML = `<div class="ss-hints">`
-    + `<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>`
-    + `<span><kbd>↵</kbd> 打开${JUMP_TO_MATCHED ? "并定位" : ""}</span>`
-    + `<span><kbd>Tab</kbd> 切消息范围</span>`
-    + `<span><kbd>⌥1~6</kbd> 切时间窗</span>`
-    + `<span><kbd>Esc</kbd> 关闭</span>`
-    + `</div>`
-    + `<span>Smart Search</span>`;
   modalEl.appendChild(footerEl);
 
   rootEl.appendChild(modalEl);
   document.body.appendChild(rootEl);
 
+  function updateFooterHints() {
+    if (activeView === "timeline") {
+      footerEl.innerHTML = `<div class="ss-hints">`
+        + `<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>`
+        + `<span><kbd>↵</kbd> 跳转定位</span>`
+        + `<span><kbd>⌘1</kbd><kbd>⌘2</kbd> 切视图</span>`
+        + `<span><kbd>⌥1~6</kbd> 切时间窗</span>`
+        + `<span><kbd>Esc</kbd> 关闭</span>`
+        + `</div>`
+        + `<span>Message History</span>`;
+    } else {
+      footerEl.innerHTML = `<div class="ss-hints">`
+        + `<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>`
+        + `<span><kbd>↵</kbd> 打开${JUMP_TO_MATCHED ? "并定位" : ""}</span>`
+        + `<span><kbd>Tab</kbd> 切范围</span>`
+        + `<span><kbd>⌘1</kbd><kbd>⌘2</kbd> 切视图</span>`
+        + `<span><kbd>⌥1~6</kbd> 切时间窗</span>`
+        + `<span><kbd>Esc</kbd> 关闭</span>`
+        + `</div>`
+        + `<span>Smart Search</span>`;
+    }
+  }
+
   function syncFilterControls() {
+    for (const [id, btn] of viewTabBtns) {
+      btn.setAttribute("data-active", id === activeView ? "1" : "0");
+    }
+    scopeSeg.style.display = activeView === "search" ? "" : "none";
+    inputIco.innerHTML = activeView === "timeline" ? ICONS.clock : ICONS.search;
+    inputEl.placeholder = activeView === "timeline"
+      ? "在消息历史中即时过滤关键词、会话标题或项目…"
+      : "搜索对话历史…（支持空格多关键词，输入 > 打开原生命令）";
+    if (activeView !== "timeline") projBarEl.hidden = true;
+
     for (const [id, btn] of scopeBtns) {
       btn.setAttribute("data-active", id === scope ? "1" : "0");
     }
@@ -1725,7 +2053,19 @@ function activate(api) {
       btn.setAttribute("data-active", id === timeRange ? "1" : "0");
     }
     archivedBtn.setAttribute("data-active", includeArchived ? "1" : "0");
+    updateFooterHints();
     updateSidebarEntry();
+  }
+
+  function setView(nextView) {
+    if (!VIEWS.some((v) => v.id === nextView) || activeView === nextView) return;
+    activeView = nextView;
+    selectedIdx = 0;
+    timelineProjectFilter = "";
+    timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
+    syncFilterControls();
+    triggerActiveView(true);
+    inputEl.focus();
   }
 
   function setScope(nextScope) {
@@ -1733,7 +2073,7 @@ function activate(api) {
     scope = nextScope;
     if (REMEMBER_FILTERS) api.storage.set("scope", scope);
     syncFilterControls();
-    triggerSearch(true);
+    if (activeView === "search") triggerSearch(true);
     inputEl.focus();
   }
 
@@ -1741,8 +2081,10 @@ function activate(api) {
     if (timeRange === nextRange) return;
     timeRange = nextRange;
     if (REMEMBER_FILTERS) api.storage.set("timeRange", timeRange);
+    timelineProjectFilter = "";
+    timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
     syncFilterControls();
-    triggerSearch(true);
+    triggerActiveView(true);
     inputEl.focus();
   }
 
@@ -1752,11 +2094,16 @@ function activate(api) {
     statusMetaEl.textContent = statusMeta;
   }
 
+  function renderActiveView() {
+    if (activeView === "timeline") renderTimeline();
+    else renderResults();
+  }
+
   function scheduleRenderList() {
     if (renderRaf) return;
     renderRaf = requestAnimationFrame(() => {
       renderRaf = 0;
-      renderResults();
+      renderActiveView();
     });
   }
 
@@ -1988,8 +2335,461 @@ function activate(api) {
   }
 
   function ensureSelectedVisible() {
-    const sel = listEl.querySelector('.ss-card[data-selected="1"]');
+    const sel = listEl.querySelector('.ss-card[data-selected="1"], .ss-tl-card[data-selected="1"]');
     if (sel) sel.scrollIntoView({ block: "nearest" });
+  }
+
+  // ---- Cross-session Message History Timeline ----
+  function dayKeyAndLabel(ts, now = Date.now()) {
+    if (!ts) return { key: "unknown", label: "未知日期" };
+    const d = new Date(ts);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const today = new Date(now);
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    const msgDayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const diffDays = Math.round((todayStart - msgDayStart) / 86_400_000);
+    const dateStr = `${d.getMonth() + 1}月${d.getDate()}日`;
+    if (diffDays === 0) return { key, label: `今天 · ${dateStr}` };
+    if (diffDays === 1) return { key, label: `昨天 · ${dateStr}` };
+    if (diffDays === 2) return { key, label: `前天 · ${dateStr}` };
+    const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    return { key, label: `${dateStr} ${weekdays[d.getDay()]}` };
+  }
+
+  function formatClockHm(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  async function copyTextToClipboard(text, btn) {
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      // fallback below
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok && btn && btn.isConnected) {
+      btn.setAttribute("data-copied", "1");
+      btn.innerHTML = `${ICONS.check}<span>已复制</span>`;
+      setTimeout(() => {
+        if (!btn.isConnected) return;
+        btn.removeAttribute("data-copied");
+        btn.innerHTML = `${ICONS.copy}<span>复制</span>`;
+      }, 1500);
+    }
+  }
+
+  function getFilteredTimelineMessages() {
+    const terms = tokenizeQuery(query);
+    return timelineAllMessages.filter((m) => {
+      if (timelineProjectFilter && m.project !== timelineProjectFilter) return false;
+      if (terms.length && !matchesTerms(m.searchHaystack, terms)) return false;
+      return true;
+    });
+  }
+
+  function renderTimelineProjectBar() {
+    if (activeView !== "timeline" || !timelineAllMessages.length) {
+      projBarEl.hidden = true;
+      return;
+    }
+    const counts = new Map(); // project -> { count, color }
+    for (const m of timelineAllMessages) {
+      if (!m.project) continue;
+      const cur = counts.get(m.project);
+      if (cur) cur.count += 1;
+      else counts.set(m.project, { count: 1, color: m.projectColor || "#94A3B8" });
+    }
+    if (counts.size < 2) {
+      projBarEl.hidden = true;
+      return;
+    }
+    const sorted = [...counts.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 12);
+    projBarEl.innerHTML = "";
+    projBarEl.hidden = false;
+
+    const allChip = document.createElement("button");
+    allChip.type = "button";
+    allChip.className = "ss-proj-chip";
+    allChip.setAttribute("data-active", timelineProjectFilter === "" ? "1" : "0");
+    allChip.innerHTML = `<span>全部项目</span><span class="ss-proj-chip-cnt">${timelineAllMessages.length}</span>`;
+    allChip.addEventListener("click", () => {
+      timelineProjectFilter = "";
+      selectedIdx = 0;
+      timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
+      renderTimeline();
+      inputEl.focus();
+    });
+    projBarEl.appendChild(allChip);
+
+    for (const [projName, info] of sorted) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "ss-proj-chip";
+      chip.setAttribute("data-active", timelineProjectFilter === projName ? "1" : "0");
+      chip.innerHTML = `<span class="ss-proj-dot" style="background:${escapeHtml(info.color)}"></span>`
+        + `<span>${escapeHtml(projName)}</span>`
+        + `<span class="ss-proj-chip-cnt">${info.count}</span>`;
+      chip.addEventListener("click", () => {
+        timelineProjectFilter = timelineProjectFilter === projName ? "" : projName;
+        selectedIdx = 0;
+        timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
+        renderTimeline();
+        inputEl.focus();
+      });
+      projBarEl.appendChild(chip);
+    }
+  }
+
+  function renderTimeline() {
+    updateStatusBar();
+    renderTimelineProjectBar();
+    const terms = tokenizeQuery(query);
+    const now = Date.now();
+    const filtered = getFilteredTimelineMessages();
+    const visible = filtered.slice(0, timelineDisplayLimit);
+    timelineVisibleList = visible;
+    listEl.innerHTML = "";
+
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+
+    if (!visible.length) {
+      const empty = document.createElement("div");
+      empty.className = "ss-empty";
+      if (isSearching) {
+        empty.innerHTML = `<div>正在汇总${rangeLabel}的用户消息历史…</div>`
+          + `<div class="ss-empty-sub">已扫描 ${timelineScannedCount}/${timelineSessionsPool.length} 个会话</div>`;
+      } else if (query.trim() || timelineProjectFilter) {
+        empty.innerHTML = `<div>当前筛选下暂无匹配的历史消息</div>`
+          + `<div class="ss-empty-sub">已加载 ${timelineAllMessages.length} 条用户消息，可清空筛选或扩大时间范围</div>`;
+      } else {
+        empty.innerHTML = `<div>${rangeLabel}内暂无用户消息记录</div>`
+          + `<div class="ss-empty-sub">可扩大时间范围或勾选「含归档」</div>`;
+        const actions = document.createElement("div");
+        actions.className = "ss-empty-actions";
+        if (timeRange !== "all") {
+          const nextR = timeRange === "today" ? "3d" : (timeRange === "1d" ? "3d" : (timeRange === "3d" ? "7d" : "all"));
+          const nextLbl = TIME_RANGES.find((r) => r.id === nextR)?.label || "全部";
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "ss-empty-btn";
+          b.textContent = `查看${nextLbl}`;
+          b.addEventListener("click", () => setTimeRange(nextR));
+          actions.appendChild(b);
+        }
+        if (actions.childNodes.length) empty.appendChild(actions);
+      }
+      listEl.appendChild(empty);
+      return;
+    }
+
+    if (selectedIdx >= visible.length) selectedIdx = visible.length - 1;
+    if (selectedIdx < 0) selectedIdx = 0;
+
+    // Count messages per day across full filtered set for accurate day headers
+    const dayCounts = new Map();
+    for (const m of filtered) {
+      const { key } = dayKeyAndLabel(m.msgTs, now);
+      dayCounts.set(key, (dayCounts.get(key) || 0) + 1);
+    }
+
+    const frag = document.createDocumentFragment();
+    let lastDayKey = "";
+
+    visible.forEach((item, idx) => {
+      const day = dayKeyAndLabel(item.msgTs, now);
+      if (day.key !== lastDayKey) {
+        lastDayKey = day.key;
+        const head = document.createElement("div");
+        head.className = "ss-day-head";
+        head.innerHTML = `<span>${escapeHtml(day.label)}</span>`
+          + `<span class="ss-day-cnt">${dayCounts.get(day.key) || 0} 条</span>`;
+        frag.appendChild(head);
+      }
+
+      const card = document.createElement("div");
+      card.className = "ss-tl-card";
+      card.setAttribute("data-idx", String(idx));
+      if (idx === selectedIdx) card.setAttribute("data-selected", "1");
+
+      card.addEventListener("mouseenter", () => {
+        if (selectedIdx === idx) return;
+        const prev = listEl.querySelector('.ss-tl-card[data-selected="1"]');
+        if (prev) prev.removeAttribute("data-selected");
+        selectedIdx = idx;
+        card.setAttribute("data-selected", "1");
+      });
+
+      card.addEventListener("click", (e) => {
+        if (e.target instanceof Element && e.target.closest(".ss-copy-btn")) return;
+        openResult({ sessionId: item.sessionId }, item.prompt);
+      });
+
+      const meta = document.createElement("div");
+      meta.className = "ss-tl-meta";
+
+      const clockEl = document.createElement("span");
+      clockEl.className = "ss-tl-clock";
+      clockEl.textContent = formatClockHm(item.msgTs) || formatRelativeTime(item.msgTs, now);
+      meta.appendChild(clockEl);
+
+      if (item.project) {
+        const proj = document.createElement("span");
+        proj.className = "ss-proj-pill";
+        proj.style.setProperty("--ss-proj-color", item.projectColor || "#94A3B8");
+        proj.innerHTML = `<span class="ss-proj-dot"></span><span>${escapeHtml(item.project)}</span>`;
+        meta.appendChild(proj);
+      }
+
+      const sessEl = document.createElement("span");
+      sessEl.className = "ss-tl-session";
+      sessEl.innerHTML = highlightHtml(item.sessionTitle, terms);
+      sessEl.title = `${item.sessionTitle}（第 #${item.prompt.index} 条提问）`;
+      meta.appendChild(sessEl);
+
+      if (item.isArchived) {
+        const arch = document.createElement("span");
+        arch.className = "ss-arch-tag";
+        arch.textContent = "归档";
+        meta.appendChild(arch);
+      }
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "ss-copy-btn";
+      copyBtn.title = "复制这条用户消息";
+      copyBtn.innerHTML = `${ICONS.copy}<span>复制</span>`;
+      copyBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void copyTextToClipboard(item.text, copyBtn);
+      });
+      meta.appendChild(copyBtn);
+      card.appendChild(meta);
+
+      const body = document.createElement("div");
+      body.className = "ss-tl-body";
+      const preview = terms.length
+        ? buildSnippet(item.text, terms, 260)
+        : (item.text.length > 260 ? `${item.text.slice(0, 260)}…` : item.text);
+      body.innerHTML = highlightHtml(preview, terms);
+      card.appendChild(body);
+
+      frag.appendChild(card);
+    });
+
+    if (filtered.length > visible.length) {
+      const moreMsgBtn = document.createElement("button");
+      moreMsgBtn.type = "button";
+      moreMsgBtn.className = "ss-load-more";
+      moreMsgBtn.textContent = `展开更多消息（还有 ${filtered.length - visible.length} 条）`;
+      moreMsgBtn.addEventListener("click", () => {
+        timelineDisplayLimit += TIMELINE_PAGE_MESSAGES;
+        renderTimeline();
+      });
+      frag.appendChild(moreMsgBtn);
+    }
+
+    const unscannedSessions = timelineSessionsPool.length - timelineScannedCount;
+    if (!isSearching && unscannedSessions > 0) {
+      const moreSessBtn = document.createElement("button");
+      moreSessBtn.type = "button";
+      moreSessBtn.className = "ss-load-more";
+      const nextBatch = Math.min(TIMELINE_BATCH_SESSIONS, unscannedSessions);
+      moreSessBtn.textContent = `继续扫描更早的 ${nextBatch} 个会话（还有 ${unscannedSessions} 个未扫）`;
+      moreSessBtn.addEventListener("click", () => {
+        void loadMoreTimelineSessions();
+      });
+      frag.appendChild(moreSessBtn);
+    }
+
+    listEl.appendChild(frag);
+    ensureSelectedVisible();
+  }
+
+  async function scanTimelineRange(seq, startIdx, endIdx, sinceMs, t0) {
+    const CONCURRENCY = 4;
+    let cursor = startIdx;
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+
+    const flush = (done = false) => {
+      if (seq !== searchSeq) return;
+      timelineAllMessages.sort((a, b) => {
+        if (b.msgTs !== a.msgTs) return b.msgTs - a.msgTs;
+        if (b.sessionLastActivityAt !== a.sessionLastActivityAt) return b.sessionLastActivityAt - a.sessionLastActivityAt;
+        return (b.prompt.index || 0) - (a.prompt.index || 0);
+      });
+      const filteredCount = getFilteredTimelineMessages().length;
+      const elapsed = Math.round(performance.now() - t0);
+      if (done) {
+        isSearching = false;
+        const unscanned = timelineSessionsPool.length - timelineScannedCount;
+        statusText = `${rangeLabel}共 ${filteredCount} 条用户消息`
+          + (query.trim() || timelineProjectFilter ? `（总计 ${timelineAllMessages.length} 条）` : "")
+          + ` · 已扫 ${timelineScannedCount}/${timelineSessionsPool.length} 会话`
+          + (unscanned > 0 ? "（可继续加载更早）" : "");
+        statusMeta = `${elapsed}ms · 缓存 ${timelineCacheHits}/${timelineScannedCount}`;
+        lastTimelineStats = {
+          timeRange,
+          includeArchived,
+          projectFilter: timelineProjectFilter,
+          query: query.trim(),
+          sinceMs: sinceMs ?? null,
+          eligibleSessions: timelineSessionsPool.length,
+          scannedSessions: timelineScannedCount,
+          cacheHits: timelineCacheHits,
+          totalMessages: timelineAllMessages.length,
+          filteredMessages: filteredCount,
+          elapsedMs: elapsed,
+        };
+        renderTimeline();
+      } else {
+        statusText = `正在汇总${rangeLabel}消息历史 ${timelineScannedCount}/${endIdx} 会话 · 已收集 ${timelineAllMessages.length} 条…`;
+        statusMeta = `已过滤 AI 回复与工具噪音`;
+        scheduleRenderList();
+      }
+    };
+
+    const runWorker = async () => {
+      while (cursor < endIdx) {
+        if (seq !== searchSeq) return;
+        const sess = timelineSessionsPool[cursor++];
+        const { prompts, fromCache } = await loadUserPromptsForSession(sess.sessionId, sess.lastActivityAt);
+        if (seq !== searchSeq) return;
+        timelineScannedCount += 1;
+        if (fromCache) timelineCacheHits += 1;
+
+        for (const p of prompts) {
+          const msgTs = p.ts || sess.lastActivityAt || 0;
+          if (sinceMs !== undefined && msgTs && msgTs < sinceMs) continue;
+          timelineAllMessages.push({
+            sessionId: sess.sessionId,
+            sessionTitle: sess.title,
+            project: sess.project,
+            projectColor: sess.projectColor,
+            isArchived: sess.isArchived,
+            sessionLastActivityAt: sess.lastActivityAt,
+            msgTs,
+            text: p.text,
+            prompt: p,
+            searchHaystack: `${p.text} ${sess.title} ${sess.project} ${sess.branch}`.toLowerCase(),
+          });
+        }
+        flush(false);
+      }
+    };
+
+    const workers = [];
+    for (let i = 0; i < Math.min(CONCURRENCY, Math.max(0, endIdx - startIdx)); i++) {
+      workers.push(runWorker());
+    }
+    await Promise.all(workers);
+    if (seq !== searchSeq) return;
+    flush(true);
+  }
+
+  async function executeTimeline() {
+    const seq = ++searchSeq;
+    const t0 = performance.now();
+    const now = Date.now();
+    const sinceMs = computeSinceMs(timeRange, now);
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+
+    timelineAllMessages = [];
+    timelineVisibleList = [];
+    timelineSessionsPool = [];
+    timelineScannedCount = 0;
+    timelineCacheHits = 0;
+    timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
+    selectedIdx = 0;
+    isSearching = true;
+    statusText = `正在读取${rangeLabel}内的会话列表…`;
+    statusMeta = "消息历史";
+    renderTimeline();
+
+    const allSessions = await refreshSessionIndex(false, includeArchived);
+    if (seq !== searchSeq) return;
+
+    timelineSessionsPool = allSessions.filter((s) => {
+      if (!includeArchived && s.isArchived) return false;
+      if (sinceMs !== undefined && s.lastActivityAt && s.lastActivityAt < sinceMs) return false;
+      if (sinceMs !== undefined && !s.lastActivityAt) return false;
+      return true;
+    });
+
+    if (!timelineSessionsPool.length) {
+      isSearching = false;
+      statusText = `${rangeLabel}内暂无对话记录`;
+      statusMeta = `${Math.round(performance.now() - t0)}ms`;
+      lastTimelineStats = {
+        timeRange,
+        includeArchived,
+        projectFilter: timelineProjectFilter,
+        query: query.trim(),
+        sinceMs: sinceMs ?? null,
+        eligibleSessions: 0,
+        scannedSessions: 0,
+        cacheHits: 0,
+        totalMessages: 0,
+        filteredMessages: 0,
+        elapsedMs: Math.round(performance.now() - t0),
+      };
+      renderTimeline();
+      return;
+    }
+
+    const initialEnd = Math.min(timelineSessionsPool.length, TIMELINE_BATCH_SESSIONS);
+    await scanTimelineRange(seq, 0, initialEnd, sinceMs, t0);
+  }
+
+  async function loadMoreTimelineSessions() {
+    if (isSearching || timelineScannedCount >= timelineSessionsPool.length) return;
+    const seq = ++searchSeq;
+    const t0 = performance.now();
+    const sinceMs = computeSinceMs(timeRange, Date.now());
+    const startIdx = timelineScannedCount;
+    const endIdx = Math.min(timelineSessionsPool.length, startIdx + TIMELINE_BATCH_SESSIONS);
+    isSearching = true;
+    updateStatusBar();
+    await scanTimelineRange(seq, startIdx, endIdx, sinceMs, t0);
+  }
+
+  function triggerActiveView(immediate = false) {
+    if (activeView === "timeline") {
+      cmdBanner.hidden = true;
+      if (immediate) {
+        void executeTimeline();
+      } else {
+        // Filtering loaded timeline messages is 0ms in-memory
+        selectedIdx = 0;
+        timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
+        const filtered = getFilteredTimelineMessages();
+        const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+        statusText = `${rangeLabel}共 ${filtered.length} 条用户消息`
+          + (query.trim() || timelineProjectFilter ? `（总计 ${timelineAllMessages.length} 条）` : "")
+          + ` · 已扫 ${timelineScannedCount}/${timelineSessionsPool.length} 会话`;
+        renderTimeline();
+      }
+      return;
+    }
+    triggerSearch(immediate);
   }
 
   // ---- Core 3-tier search execution ----
@@ -2344,16 +3144,23 @@ function activate(api) {
   }
 
   // ---- Open / Close modal ----
-  function openModal(initialQuery = null) {
+  function openModal(initialQuery = null, targetView = null) {
     if (!REMEMBER_FILTERS) {
       scope = DEFAULT_SCOPE;
       timeRange = DEFAULT_TIME_RANGE;
       includeArchived = DEFAULT_INCLUDE_ARCHIVED;
     }
+    if (targetView && VIEWS.some((v) => v.id === targetView)) {
+      activeView = targetView;
+    } else if (!isOpen) {
+      activeView = DEFAULT_VIEW;
+    }
     isOpen = true;
     rootEl.setAttribute("data-theme", detectDarkMode() ? "dark" : "light");
     rootEl.hidden = false;
     expandedSessions.clear();
+    timelineProjectFilter = "";
+    timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
     syncFilterControls();
 
     if (typeof initialQuery === "string") {
@@ -2367,7 +3174,7 @@ function activate(api) {
       inputEl.focus();
       inputEl.select();
     });
-    triggerSearch(true);
+    triggerActiveView(true);
   }
 
   function closeModal() {
@@ -2387,9 +3194,16 @@ function activate(api) {
     updateSidebarEntry();
   }
 
-  function toggleModal() {
-    if (isOpen) closeModal();
-    else openModal();
+  function toggleModal(targetView = null) {
+    if (isOpen) {
+      if (targetView && activeView !== targetView) {
+        setView(targetView);
+      } else {
+        closeModal();
+      }
+    } else {
+      openModal(null, targetView);
+    }
   }
 
   // ---- Input event handlers (IME-safe) ----
@@ -2398,12 +3212,12 @@ function activate(api) {
     isComposing = false;
     query = inputEl.value;
     clearBtn.hidden = !query;
-    triggerSearch(false);
+    triggerActiveView(false);
   });
   inputEl.addEventListener("input", () => {
     query = inputEl.value;
     clearBtn.hidden = !query;
-    if (!isComposing) triggerSearch(false);
+    if (!isComposing) triggerActiveView(false);
   });
 
   // ---- Sidebar entry button ----
@@ -2423,10 +3237,18 @@ function activate(api) {
     if (!host) return;
 
     if (!entryEl || !entryEl.isConnected) {
-      entryEl = document.createElement("button");
-      entryEl.type = "button";
+      entryEl = document.createElement("div");
+      entryEl.setAttribute("role", "button");
+      entryEl.setAttribute("tabindex", "0");
       entryEl.setAttribute("data-ss-entry", "");
-      entryEl.addEventListener("click", () => toggleModal());
+      entryEl.addEventListener("click", (e) => {
+        if (e.target instanceof Element && e.target.closest(".ss-e-hist")) {
+          e.stopPropagation();
+          toggleModal("timeline");
+          return;
+        }
+        toggleModal("search");
+      });
       if (navScroll && navScroll.parentElement === host) {
         host.insertBefore(entryEl, navScroll);
       } else {
@@ -2436,7 +3258,7 @@ function activate(api) {
 
     const scopeShort = SCOPES.find((s) => s.id === scope)?.short || "";
     const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || "";
-    const sig = `${isOpen ? 1 : 0}:${scopeShort}:${rangeLabel}:${ENTRY_SHORTCUT_LABEL}`;
+    const sig = `${isOpen ? 1 : 0}:${activeView}:${scopeShort}:${rangeLabel}:${ENTRY_SHORTCUT_LABEL}`;
     if (sig === lastEntrySig && entryEl.childNodes.length > 0) return;
     lastEntrySig = sig;
 
@@ -2444,14 +3266,26 @@ function activate(api) {
     entryEl.title = `增强搜索（当前：${scopeShort} · ${rangeLabel}）`;
     entryEl.innerHTML = `<span class="ss-e-ico">${ICONS.searchSm}</span>`
       + `<span class="ss-e-title">增强搜索</span>`
-      + `<span class="ss-e-badge">${escapeHtml(rangeLabel)}</span>`
+      + `<span class="ss-e-hist" data-active="${isOpen && activeView === "timeline" ? "1" : "0"}" title="打开跨会话消息历史时间线${TIMELINE_SHORTCUT_LABEL ? ` (${TIMELINE_SHORTCUT_LABEL})` : ""}">${ICONS.clock}<span>历史</span></span>`
       + (ENTRY_SHORTCUT_LABEL ? `<span class="ss-e-kbd">${escapeHtml(ENTRY_SHORTCUT_LABEL)}</span>` : "");
   }
 
   // ---- Global keyboard shortcuts ----
+  function matchesCombo(e, spec) {
+    return Boolean(
+      spec && spec.kind === "combo"
+      && e.code === spec.code
+      && e.metaKey === spec.meta
+      && e.ctrlKey === spec.ctrl
+      && e.altKey === spec.alt
+      && e.shiftKey === spec.shift
+    );
+  }
+
   let lastSoloTapAt = 0;
   let soloDownCode = null;
   let soloCanceled = false;
+  let soloTargetView = null;
 
   function onKeyDown(e) {
     if (e.isComposing || isComposing) return;
@@ -2464,30 +3298,56 @@ function activate(api) {
         closeModal();
         return;
       }
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.code === "Digit1") {
+        e.preventDefault();
+        e.stopPropagation();
+        setView("search");
+        return;
+      }
+      if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.code === "Digit2") {
+        e.preventDefault();
+        e.stopPropagation();
+        setView("timeline");
+        return;
+      }
+      const activeList = activeView === "timeline" ? timelineVisibleList : currentResults;
       if (e.key === "ArrowDown" || (e.ctrlKey && e.code === "KeyN")) {
-        if (currentResults.length) {
+        if (activeList.length) {
           e.preventDefault();
           e.stopPropagation();
-          selectedIdx = (selectedIdx + 1) % currentResults.length;
-          renderResults();
+          if (activeView === "timeline" && selectedIdx === activeList.length - 1) {
+            const totalFiltered = getFilteredTimelineMessages().length;
+            if (totalFiltered > timelineDisplayLimit) {
+              timelineDisplayLimit += TIMELINE_PAGE_MESSAGES;
+              selectedIdx += 1;
+              renderTimeline();
+              return;
+            }
+          }
+          selectedIdx = (selectedIdx + 1) % activeList.length;
+          renderActiveView();
         }
         return;
       }
       if (e.key === "ArrowUp" || (e.ctrlKey && e.code === "KeyP")) {
-        if (currentResults.length) {
+        if (activeList.length) {
           e.preventDefault();
           e.stopPropagation();
-          selectedIdx = (selectedIdx - 1 + currentResults.length) % currentResults.length;
-          renderResults();
+          selectedIdx = (selectedIdx - 1 + activeList.length) % activeList.length;
+          renderActiveView();
         }
         return;
       }
       if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
-        const curIdx = SCOPES.findIndex((s) => s.id === scope);
-        const nextIdx = (curIdx + (e.shiftKey ? SCOPES.length - 1 : 1)) % SCOPES.length;
-        setScope(SCOPES[nextIdx].id);
+        if (activeView === "search") {
+          const curIdx = SCOPES.findIndex((s) => s.id === scope);
+          const nextIdx = (curIdx + (e.shiftKey ? SCOPES.length - 1 : 1)) % SCOPES.length;
+          setScope(SCOPES[nextIdx].id);
+        } else {
+          setView("search");
+        }
         return;
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[1-6]$/.test(e.code)) {
@@ -2502,12 +3362,17 @@ function activate(api) {
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
-        if (query.trim().startsWith(">")) {
+        if (activeView === "search" && query.trim().startsWith(">")) {
           openNativeCommandPalette();
           return;
         }
-        const item = currentResults[selectedIdx];
-        if (item) openResult(item, item.userHits?.[0] || null);
+        if (activeView === "timeline") {
+          const tlItem = timelineVisibleList[selectedIdx];
+          if (tlItem) openResult({ sessionId: tlItem.sessionId }, tlItem.prompt);
+        } else {
+          const item = currentResults[selectedIdx];
+          if (item) openResult(item, item.userHits?.[0] || null);
+        }
         return;
       }
       if (e.metaKey && e.shiftKey && e.code === "KeyK") {
@@ -2528,42 +3393,53 @@ function activate(api) {
       }
       e.preventDefault();
       e.stopPropagation();
-      toggleModal();
+      toggleModal(DEFAULT_VIEW);
       return;
     }
 
-    // 3. Dedicated custom shortcut
-    if (!PARSED_SHORTCUT) return;
-    if (PARSED_SHORTCUT.kind === "combo") {
-      if (
-        e.code === PARSED_SHORTCUT.code
-        && e.metaKey === PARSED_SHORTCUT.meta
-        && e.ctrlKey === PARSED_SHORTCUT.ctrl
-        && e.altKey === PARSED_SHORTCUT.alt
-        && e.shiftKey === PARSED_SHORTCUT.shift
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleModal();
-      }
-    } else if (e.code === PARSED_SHORTCUT.code && !e.repeat) {
-      soloDownCode = e.code;
-      soloCanceled = false;
-    } else if (soloDownCode) {
-      soloCanceled = true;
+    // 3. Dedicated timeline shortcut (e.g. Alt+KeyH)
+    if (matchesCombo(e, PARSED_TIMELINE_SHORTCUT)) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleModal("timeline");
+      return;
     }
+
+    // 4. Dedicated search shortcut (e.g. Alt+KeyK)
+    if (matchesCombo(e, PARSED_SHORTCUT)) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleModal(DEFAULT_VIEW);
+      return;
+    }
+
+    // 5. Solo/Double modifier shortcuts
+    const soloPairs = [
+      [PARSED_SHORTCUT, DEFAULT_VIEW],
+      [PARSED_TIMELINE_SHORTCUT, "timeline"],
+    ];
+    for (const [spec, view] of soloPairs) {
+      if (spec && spec.kind !== "combo" && e.code === spec.code && !e.repeat) {
+        soloDownCode = e.code;
+        soloCanceled = false;
+        soloTargetView = view;
+        return;
+      }
+    }
+    if (soloDownCode) soloCanceled = true;
   }
 
   function onKeyUp(e) {
-    if (!PARSED_SHORTCUT || PARSED_SHORTCUT.kind === "combo") return;
+    if (!soloDownCode) return;
     if (e.code === soloDownCode && !soloCanceled) {
+      const spec = soloTargetView === "timeline" ? PARSED_TIMELINE_SHORTCUT : PARSED_SHORTCUT;
       const now = Date.now();
-      if (PARSED_SHORTCUT.kind === "solo-mod") {
-        toggleModal();
-      } else if (PARSED_SHORTCUT.kind === "double-mod") {
+      if (spec?.kind === "solo-mod") {
+        toggleModal(soloTargetView);
+      } else if (spec?.kind === "double-mod") {
         if (now - lastSoloTapAt < 380) {
           lastSoloTapAt = 0;
-          toggleModal();
+          toggleModal(soloTargetView);
         } else {
           lastSoloTapAt = now;
         }
@@ -2572,6 +3448,7 @@ function activate(api) {
     if (e.code === soloDownCode) {
       soloDownCode = null;
       soloCanceled = false;
+      soloTargetView = null;
     }
   }
 
@@ -2580,11 +3457,14 @@ function activate(api) {
 
   // ---- Diagnostics hook for DevTools & automated verification ----
   window.__cdmSmartSearchDebug = {
-    open: (q = "") => openModal(q),
+    open: (q = "") => openModal(q, "search"),
+    openTimeline: (q = "") => openModal(q, "timeline"),
     close: () => closeModal(),
+    setView: (v) => setView(v),
     setScope: (s) => setScope(s),
     setTimeRange: (r) => setTimeRange(r),
     async runProbe(q, opts = {}) {
+      activeView = "search";
       if (opts.scope && SCOPES.some((s) => s.id === opts.scope)) scope = opts.scope;
       if (opts.timeRange && TIME_RANGES.some((r) => r.id === opts.timeRange)) timeRange = opts.timeRange;
       if (typeof opts.includeArchived === "boolean") includeArchived = opts.includeArchived;
@@ -2605,16 +3485,40 @@ function activate(api) {
         })),
       };
     },
+    async runTimelineProbe(opts = {}) {
+      activeView = "timeline";
+      if (opts.timeRange && TIME_RANGES.some((r) => r.id === opts.timeRange)) timeRange = opts.timeRange;
+      if (typeof opts.includeArchived === "boolean") includeArchived = opts.includeArchived;
+      timelineProjectFilter = typeof opts.project === "string" ? opts.project : "";
+      query = typeof opts.query === "string" ? opts.query : "";
+      inputEl.value = query;
+      await executeTimeline();
+      const filtered = getFilteredTimelineMessages();
+      return {
+        stats: { ...lastTimelineStats },
+        topMessages: filtered.slice(0, 6).map((m) => ({
+          sessionId: m.sessionId,
+          sessionTitle: m.sessionTitle,
+          project: m.project,
+          msgTs: m.msgTs,
+          day: dayKeyAndLabel(m.msgTs).label,
+          text: m.text.slice(0, 80),
+        })),
+      };
+    },
     state: () => ({
       isOpen,
+      activeView,
       scope,
       timeRange,
       includeArchived,
+      timelineProjectFilter,
       overrideCmdK: OVERRIDE_CMD_K,
       hasSidebarEntry: Boolean(entryEl && entryEl.isConnected),
       cachedSessions: promptCache.size,
       indexedSessions: sessionsList.length,
       lastSearchStats: { ...lastSearchStats },
+      lastTimelineStats: { ...lastTimelineStats },
     }),
   };
 
