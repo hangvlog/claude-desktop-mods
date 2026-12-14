@@ -4,7 +4,7 @@
 // hover scrub preview, live viewport sync, instant filtering, and one-click jump/highlight.
 function activate(api) {
   const { sidebar } = api;
-  const DEFAULT_MODE = api.settings.defaultMode ?? "rail";
+  const DEFAULT_MODE = api.settings.defaultMode ?? "drawer";
   const TOGGLE_SHORTCUT = api.settings.toggleShortcut ?? "Alt+KeyM";
   const DEFAULT_SORT = api.settings.sortOrder === "desc" ? "desc" : "asc";
   const MIN_MESSAGES = Math.max(1, Math.min(10, Number(api.settings.minMessages) || 1));

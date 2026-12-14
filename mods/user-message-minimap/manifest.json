@@ -1,7 +1,7 @@
 {
   "id": "user-message-minimap",
   "name": "我的消息缩略图 (User Message Minimap)",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Automatically shows a sleek right-edge minimap and expandable outline of ONLY your sent messages inside every session, with hover preview, active viewport sync, instant filtering, and one-click jump.",
   "author": "hangvlog",
   "icon": { "symbol": "list.bullet.indent", "color": "#6366F1" },
@@ -14,11 +14,11 @@
       "label": "Default display mode",
       "description": "How the user-message navigator appears when entering a session.",
       "options": [
+        { "value": "drawer", "label": "进入会话自动展开列表（默认）" },
         { "value": "rail", "label": "右侧刻线缩略图（悬停预览，点击展开）" },
-        { "value": "drawer", "label": "进入会话自动展开列表" },
         { "value": "pill", "label": "仅右上角数量胶囊（点击展开）" }
       ],
-      "default": "rail"
+      "default": "drawer"
     },
     {
       "key": "toggleShortcut",
