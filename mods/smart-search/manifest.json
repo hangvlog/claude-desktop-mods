@@ -1,13 +1,24 @@
 {
   "id": "smart-search",
   "name": "增强搜索 (Smart Search)",
-  "version": "1.0.0",
-  "description": "Enhanced search for Claude Code with real backend time-window filtering (Today / 24h / 3d / 7d / 30d / All), clean user-message-only search (excluding assistant replies, tool_result & system reminders), multi-hit preview, and one-click jump & highlight to the exact matched user message.",
+  "version": "1.1.0",
+  "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (Today / 24h / 3d / 7d / 30d / All), clean user-message-only search, reverse-chronological My Message History timeline grouped by date with project filters & copy, and one-click jump & highlight to the exact matched user message.",
   "author": "hangvlog",
   "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },
   "main": "main.js",
   "touches": ["sidebar", "main"],
   "settings": [
+    {
+      "key": "defaultView",
+      "type": "choice",
+      "label": "Default panel view",
+      "description": "Which tab opens by default when pressing ⌘K or the Smart Search shortcut.",
+      "options": [
+        { "value": "search", "label": "增强搜索 (Search)" },
+        { "value": "timeline", "label": "消息历史时间线 (Message History)" }
+      ],
+      "default": "search"
+    },
     {
       "key": "defaultScope",
       "type": "choice",
@@ -55,6 +66,13 @@
       "label": "Open Smart Search shortcut",
       "description": "Dedicated shortcut to open or close Smart Search.",
       "default": "Alt+KeyK"
+    },
+    {
+      "key": "timelineShortcut",
+      "type": "shortcut",
+      "label": "Open Message History shortcut",
+      "description": "Direct shortcut to open the cross-session My Message History timeline.",
+      "default": "Alt+KeyH"
     },
     {
       "key": "overrideCmdK",
