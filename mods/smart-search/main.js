@@ -1,0 +1,2636 @@
+// Smart Search: Enhanced conversation search for Claude Code with real backend sinceMs
+// time-window pushdown, clean human-only user-message search (filtering assistant replies,
+// tool_result payloads & system reminders), LRU transcript caching, multi-hit expansion,
+// and one-click jump + highlight to the exact matched user message.
+function activate(api) {
+  const { sidebar } = api;
+
+  const SCOPES = [
+    { id: "user-only", label: "仅用户消息", short: "用户消息" },
+    { id: "all", label: "全部消息", short: "全部消息" },
+    { id: "title-only", label: "仅标题", short: "仅标题" },
+  ];
+
+  const TIME_RANGES = [
+    { id: "today", label: "今天" },
+    { id: "1d", label: "近1天" },
+    { id: "3d", label: "近3天" },
+    { id: "7d", label: "近7天" },
+    { id: "30d", label: "近30天" },
+    { id: "all", label: "全部" },
+  ];
+
+  const DEFAULT_SCOPE = SCOPES.some((s) => s.id === api.settings.defaultScope)
+    ? api.settings.defaultScope
+    : "user-only";
+  const DEFAULT_TIME_RANGE = TIME_RANGES.some((r) => r.id === api.settings.defaultTimeRange)
+    ? api.settings.defaultTimeRange
+    : "3d";
+  const REMEMBER_FILTERS = api.settings.rememberFilters !== false;
+  const DEFAULT_INCLUDE_ARCHIVED = api.settings.includeArchived === true;
+  const TOGGLE_SHORTCUT = api.settings.toggleShortcut ?? "Alt+KeyK";
+  const OVERRIDE_CMD_K = api.settings.overrideCmdK !== false;
+  const SHOW_SIDEBAR_ENTRY = api.settings.showSidebarEntry !== false;
+  const JUMP_TO_MATCHED = api.settings.jumpToMatchedMessage !== false;
+  const MAX_RESULTS = Math.max(10, Math.min(100, Number(api.settings.maxResults) || 40));
+
+  const FALLBACK_PALETTE = [
+    "#38BDF8", "#A855F7", "#F59E0B", "#10B981", "#F43F5E",
+    "#6366F1", "#14B8A6", "#EC4899", "#84CC16", "#FB923C",
+  ];
+  const GENERIC_SECTION_LABELS = new Set([
+    "recents", "recent", "pinned", "sessions", "all", "ungrouped",
+    "everything else", "no folder", "other", "others", "today", "yesterday", "older",
+    "最近", "置顶", "会话", "全部", "无分组", "其他", "无文件夹", "今天", "昨天", "更早",
+  ]);
+  const LEADING_EMOJI = /^[^\p{L}\p{N}]+/u;
+
+  // ---- Shortcut parser ----
+  const CODE_LABELS = {
+    Backquote: "`", Tab: "Tab", Space: "Space", Minus: "-", Equal: "=",
+    BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";",
+    Quote: "'", Comma: ",", Period: ".", Slash: "/",
+    AltLeft: "左⌥", AltRight: "右⌥", MetaLeft: "左⌘", MetaRight: "右⌘",
+    ControlLeft: "左⌃", ControlRight: "右⌃", ShiftLeft: "左⇧", ShiftRight: "右⇧",
+  };
+
+  function parseShortcut(raw) {
+    if (!raw || raw === "none") return null;
+    if (raw.startsWith("Solo:") || raw.startsWith("Double:")) {
+      const isDouble = raw.startsWith("Double:");
+      const code = raw.slice(isDouble ? 7 : 5).trim();
+      const base = CODE_LABELS[code] || code;
+      return { kind: isDouble ? "double-mod" : "solo-mod", code, label: isDouble ? `双击${base}` : base };
+    }
+    const parts = raw.split("+").map((s) => s.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const code = parts[parts.length - 1];
+    const mods = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
+    const spec = {
+      kind: "combo",
+      meta: mods.has("meta") || mods.has("cmd") || mods.has("command"),
+      ctrl: mods.has("control") || mods.has("ctrl"),
+      alt: mods.has("alt") || mods.has("option"),
+      shift: mods.has("shift"),
+      code,
+    };
+    const sym = (spec.ctrl ? "⌃" : "") + (spec.alt ? "⌥" : "") + (spec.shift ? "⇧" : "") + (spec.meta ? "⌘" : "");
+    const keyLbl = CODE_LABELS[code]
+      || (code.startsWith("Key") ? code.slice(3) : (code.startsWith("Digit") ? code.slice(5) : code));
+    spec.label = sym + keyLbl;
+    return spec;
+  }
+
+  const PARSED_SHORTCUT = parseShortcut(TOGGLE_SHORTCUT);
+  const ENTRY_SHORTCUT_LABEL = OVERRIDE_CMD_K ? "⌘K" : (PARSED_SHORTCUT?.label || "");
+
+  const ICONS = {
+    search: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="7.1" cy="7.1" r="4.6"/><path d="M10.8 10.8L14 14"/></svg>',
+    searchSm: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="7.1" cy="7.1" r="4.6"/><path d="M10.8 10.8L14 14"/></svg>',
+    close: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    user: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="2.6"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4"/></svg>',
+    archive: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.8" width="11.6" height="3" rx="0.8"/><path d="M3.2 5.8v6.6a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V5.8"/><path d="M6.4 8.8h3.2"/></svg>',
+    arrow: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5L11.5 4.5M6.2 4.5h5.3v5.3"/></svg>',
+  };
+
+  // ---- Styles ----
+  api.css(`
+    /* Sidebar entry button */
+    [data-ss-entry] {
+      all: unset;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: calc(100% - 16px);
+      margin: 4px 8px 4px;
+      padding: 6px 9px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: inherit;
+      background: color-mix(in srgb, currentColor 5%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 9%, transparent);
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+      user-select: none;
+    }
+    [data-ss-entry]:hover {
+      background: color-mix(in srgb, #0EA5E9 12%, transparent);
+      border-color: color-mix(in srgb, #0EA5E9 34%, transparent);
+    }
+    [data-ss-entry][data-open="1"] {
+      background: color-mix(in srgb, #0EA5E9 16%, transparent);
+      border-color: color-mix(in srgb, #0EA5E9 46%, transparent);
+    }
+    .ss-e-ico {
+      display: inline-flex;
+      align-items: center;
+      color: #0EA5E9;
+      flex-shrink: 0;
+    }
+    .ss-e-title {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ss-e-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 5px;
+      color: #0EA5E9;
+      background: color-mix(in srgb, #0EA5E9 14%, transparent);
+      white-space: nowrap;
+    }
+    .ss-e-kbd {
+      font-size: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      opacity: 0.56;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: color-mix(in srgb, currentColor 8%, transparent);
+      white-space: nowrap;
+    }
+
+    /* Modal root & backdrop */
+    [data-ss-root] {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483100;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 9vh 18px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
+      --ss-accent: #0EA5E9;
+      --ss-accent-soft: rgba(14, 165, 233, 0.16);
+      --ss-accent-border: rgba(14, 165, 233, 0.42);
+      --ss-backdrop: rgba(8, 10, 14, 0.56);
+      --ss-bg: rgba(26, 26, 25, 0.96);
+      --ss-surface: rgba(255, 255, 255, 0.045);
+      --ss-surface-hover: rgba(255, 255, 255, 0.08);
+      --ss-fg: #F3F2EE;
+      --ss-fg-muted: rgba(243, 242, 238, 0.62);
+      --ss-fg-dim: rgba(243, 242, 238, 0.42);
+      --ss-border: rgba(255, 255, 255, 0.11);
+      --ss-mark-bg: rgba(14, 165, 233, 0.30);
+      --ss-mark-fg: #E0F2FE;
+      --ss-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+    [data-ss-root][data-theme="light"] {
+      --ss-accent: #0284C7;
+      --ss-accent-soft: rgba(2, 132, 199, 0.12);
+      --ss-accent-border: rgba(2, 132, 199, 0.38);
+      --ss-backdrop: rgba(15, 23, 42, 0.28);
+      --ss-bg: rgba(251, 250, 247, 0.98);
+      --ss-surface: rgba(20, 20, 19, 0.04);
+      --ss-surface-hover: rgba(20, 20, 19, 0.075);
+      --ss-fg: #1C1B18;
+      --ss-fg-muted: rgba(28, 27, 24, 0.64);
+      --ss-fg-dim: rgba(28, 27, 24, 0.44);
+      --ss-border: rgba(28, 27, 24, 0.11);
+      --ss-mark-bg: rgba(2, 132, 199, 0.18);
+      --ss-mark-fg: #0369A1;
+      --ss-shadow: 0 22px 60px rgba(15, 23, 42, 0.20), 0 0 0 1px rgba(28, 27, 24, 0.08);
+    }
+    [data-ss-root][hidden] { display: none !important; }
+
+    .ss-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--ss-backdrop);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    .ss-modal {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 710px;
+      max-height: 78vh;
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
+      background: var(--ss-bg);
+      color: var(--ss-fg);
+      border: 1px solid var(--ss-border);
+      box-shadow: var(--ss-shadow);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      overflow: hidden;
+      animation: ss-pop-in 130ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes ss-pop-in {
+      from { opacity: 0; transform: translateY(-8px) scale(0.985); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* Search input header */
+    .ss-input-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 13px 15px 11px;
+      border-bottom: 1px solid var(--ss-border);
+    }
+    .ss-input-ico {
+      display: inline-flex;
+      color: var(--ss-accent);
+      flex-shrink: 0;
+    }
+    .ss-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--ss-fg);
+      font-size: 15px;
+      line-height: 1.4;
+      font-family: inherit;
+    }
+    .ss-input::placeholder {
+      color: var(--ss-fg-dim);
+    }
+    .ss-clear-btn {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      color: var(--ss-fg-muted);
+      background: var(--ss-surface);
+      transition: background-color 110ms ease, color 110ms ease;
+    }
+    .ss-clear-btn:hover { background: var(--ss-surface-hover); color: var(--ss-fg); }
+    .ss-clear-btn[hidden] { display: none !important; }
+
+    .ss-native-btn {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ss-fg-muted);
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      white-space: nowrap;
+      transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+    }
+    .ss-native-btn:hover {
+      background: var(--ss-surface-hover);
+      color: var(--ss-fg);
+    }
+
+    /* Filter strip */
+    .ss-filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--ss-border);
+      background: color-mix(in srgb, var(--ss-surface) 75%, transparent);
+    }
+    .ss-seg {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+    }
+    .ss-seg-btn {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      padding: 3px 8px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ss-fg-muted);
+      white-space: nowrap;
+      transition: background-color 110ms ease, color 110ms ease;
+    }
+    .ss-seg-btn:hover { color: var(--ss-fg); }
+    .ss-seg-btn[data-active="1"] {
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      font-weight: 600;
+    }
+    .ss-toggle-pill {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ss-fg-muted);
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      white-space: nowrap;
+      transition: all 110ms ease;
+    }
+    .ss-toggle-pill:hover { color: var(--ss-fg); }
+    .ss-toggle-pill[data-active="1"] {
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      border-color: var(--ss-accent-border);
+      font-weight: 600;
+    }
+
+    /* Status bar */
+    .ss-status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 15px;
+      font-size: 11px;
+      color: var(--ss-fg-muted);
+      border-bottom: 1px solid color-mix(in srgb, var(--ss-border) 60%, transparent);
+    }
+    .ss-status-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .ss-spinner {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      border: 1.8px solid color-mix(in srgb, var(--ss-accent) 26%, transparent);
+      border-top-color: var(--ss-accent);
+      animation: ss-spin 700ms linear infinite;
+      flex-shrink: 0;
+    }
+    .ss-spinner[hidden] { display: none !important; }
+    @keyframes ss-spin { to { transform: rotate(360deg); } }
+
+    .ss-status-meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.78;
+      white-space: nowrap;
+    }
+
+    /* Command passthrough banner (when typing '>') */
+    .ss-cmd-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 8px 12px 0;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--ss-fg);
+      background: var(--ss-accent-soft);
+      border: 1px solid var(--ss-accent-border);
+      cursor: pointer;
+    }
+    .ss-cmd-banner[hidden] { display: none !important; }
+
+    /* Results list */
+    .ss-list {
+      flex: 1;
+      min-height: 180px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .ss-card {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 11px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      text-align: left;
+      transition: background-color 100ms ease, border-color 100ms ease;
+    }
+    .ss-card:hover {
+      background: var(--ss-surface);
+      border-color: var(--ss-border);
+    }
+    .ss-card[data-selected="1"] {
+      background: color-mix(in srgb, var(--ss-accent) 11%, var(--ss-surface));
+      border-color: var(--ss-accent-border);
+    }
+
+    .ss-card-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .ss-card-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.35;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ss-card-title mark, .ss-hit-text mark {
+      background: var(--ss-mark-bg);
+      color: var(--ss-mark-fg);
+      border-radius: 3px;
+      padding: 0 2px;
+      font-weight: 600;
+    }
+    .ss-proj-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      max-width: 145px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: color-mix(in oklab, var(--ss-proj-color, #94A3B8) 85%, currentColor);
+      background: color-mix(in srgb, var(--ss-proj-color, #94A3B8) 15%, transparent);
+      border: 1px solid color-mix(in srgb, var(--ss-proj-color, #94A3B8) 32%, transparent);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ss-proj-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--ss-proj-color, #94A3B8);
+      flex-shrink: 0;
+    }
+    .ss-arch-tag {
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 10px;
+      color: var(--ss-fg-muted);
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      flex-shrink: 0;
+    }
+    .ss-hit-count {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ss-time {
+      font-size: 10.5px;
+      color: var(--ss-fg-dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .ss-hits {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ss-hit-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: var(--ss-surface);
+      border: 1px solid transparent;
+      transition: background-color 100ms ease, border-color 100ms ease;
+    }
+    .ss-hit-row:hover {
+      background: var(--ss-surface-hover);
+      border-color: var(--ss-accent-border);
+    }
+    .ss-hit-role {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      margin-top: 1px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .ss-hit-role[data-kind="any"] {
+      color: var(--ss-fg-muted);
+      background: color-mix(in srgb, currentColor 10%, transparent);
+    }
+    .ss-hit-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      line-height: 1.48;
+      color: var(--ss-fg-muted);
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .ss-hit-ts {
+      font-size: 10px;
+      color: var(--ss-fg-dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: nowrap;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .ss-expand-btn {
+      all: unset;
+      box-sizing: border-box;
+      align-self: flex-start;
+      cursor: pointer;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ss-accent);
+      background: transparent;
+    }
+    .ss-expand-btn:hover {
+      background: var(--ss-accent-soft);
+    }
+
+    .ss-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--ss-fg-muted);
+      font-size: 12.5px;
+    }
+    .ss-empty-sub {
+      font-size: 11.5px;
+      color: var(--ss-fg-dim);
+    }
+    .ss-empty-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .ss-empty-btn {
+      all: unset;
+      box-sizing: border-box;
+      cursor: pointer;
+      padding: 5px 11px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ss-accent);
+      background: var(--ss-accent-soft);
+      border: 1px solid var(--ss-accent-border);
+    }
+    .ss-empty-btn:hover {
+      filter: brightness(1.08);
+    }
+
+    /* Footer */
+    .ss-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 14px;
+      border-top: 1px solid var(--ss-border);
+      font-size: 10.5px;
+      color: var(--ss-fg-dim);
+      background: color-mix(in srgb, var(--ss-surface) 60%, transparent);
+    }
+    .ss-hints {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .ss-hints kbd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--ss-surface);
+      border: 1px solid var(--ss-border);
+      color: var(--ss-fg-muted);
+    }
+
+    /* Target user message highlight after jump */
+    [data-ss-highlight="1"] {
+      position: relative;
+      border-radius: 12px;
+      animation: ss-msg-glow 2.6s ease-out forwards;
+    }
+    @keyframes ss-msg-glow {
+      0%   { box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.82), 0 0 24px rgba(14, 165, 233, 0.34); background-color: rgba(14, 165, 233, 0.14); }
+      35%  { box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.62), 0 0 18px rgba(14, 165, 233, 0.22); background-color: rgba(14, 165, 233, 0.10); }
+      100% { box-shadow: 0 0 0 0 rgba(14, 165, 233, 0), 0 0 0 rgba(14, 165, 233, 0); background-color: transparent; }
+    }
+  `);
+
+  // ---- Bridge helpers ----
+  function getLocalSessionsBridge() {
+    try {
+      return globalThis["claude.web"]?.LocalSessions ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- Clean human-only user message extraction (same rules as user-message-minimap) ----
+  const SYSTEM_BLOCK_RE = /<(system-reminder|local-command-caveat|local-command-stdout|command-name|command-message|command-args|task-notification|bash-stdout|bash-stderr|side-sessions-event|ci-monitor-event|antml_[\w-]+)[\s\S]*?<\/\1>/gi;
+  const NOISE_ONLY_RE = /^(\[Request interrupted by user.*?\]|The app was quit while you were working\.[\s\S]*|This session is being continued from a previous conversation[\s\S]*|Note:\s+\S+\s+changed on disk[\s\S]*|The following (deferred tools|MCP servers|skills)[\s\S]*|Tool loaded\.?|Base directory for this skill:[\s\S]*|<total_tokens>[\s\S]*<\/total_tokens>)$/i;
+
+  function cleanUserText(raw) {
+    if (!raw || typeof raw !== "string") return "";
+    const s = raw
+      .replace(SYSTEM_BLOCK_RE, " ")
+      .replace(/<total_tokens>[\s\S]*?<\/total_tokens>/gi, " ")
+      .replace(/<pasted_content[^>]*>([\s\S]*?)<\/pasted_content>/gi, "$1")
+      .replace(/<bash-input>([\s\S]*?)<\/bash-input>/gi, "$1")
+      .replace(/^(?:You said|你说)[:：]\s*/i, "")
+      .replace(/[-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!s || NOISE_ONLY_RE.test(s)) return "";
+    return s;
+  }
+
+  function normalizeMatchKey(text) {
+    return (text || "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+
+  function parseEpochMs(val) {
+    if (typeof val === "number" && Number.isFinite(val)) {
+      if (val > 1_000_000_000 && val < 100_000_000_000) return val * 1000;
+      if (val >= 1_000_000_000_000 && val < 4_102_444_800_000) return val;
+      return 0;
+    }
+    if (typeof val === "string" && val.length >= 8) {
+      const n = Number(val);
+      if (Number.isFinite(n)) return parseEpochMs(n);
+      const parsed = Date.parse(val);
+      if (Number.isFinite(parsed) && parsed >= 1_000_000_000_000 && parsed < 4_102_444_800_000) return parsed;
+    }
+    return 0;
+  }
+
+  function extractPromptFromRecord(rec) {
+    if (!rec || typeof rec !== "object") return null;
+    if (
+      rec.isMeta === true
+      || rec.isSidechain === true
+      || rec.isCompactSummary === true
+      || rec.isVisibleInTranscriptOnly === true
+      || rec.isSynthetic === true
+    ) return null;
+    if (rec.toolUseResult !== undefined || rec.sourceToolAssistantUUID) return null;
+    const originKind = typeof rec.origin === "object" && rec.origin ? rec.origin.kind : null;
+    if (originKind && originKind !== "human" && originKind !== "unclassified") return null;
+
+    const recType = rec.type ?? rec.role ?? rec.message?.role;
+    const msgRole = rec.message?.role ?? rec.role;
+    if (recType !== "user" && msgRole !== "user") return null;
+    if (rec.type && rec.type !== "user" && rec.type !== "human") return null;
+
+    const content = rec.message?.content ?? rec.content ?? rec.text;
+    const parts = [];
+    let hasMedia = false;
+
+    if (typeof content === "string") {
+      const t = cleanUserText(content);
+      if (t) parts.push(t);
+    } else if (Array.isArray(content)) {
+      let hasNonToolResult = false;
+      for (const block of content) {
+        if (!block) continue;
+        if (typeof block === "string") {
+          hasNonToolResult = true;
+          const t = cleanUserText(block);
+          if (t) parts.push(t);
+        } else if (typeof block === "object") {
+          if (block.type === "tool_result") continue;
+          hasNonToolResult = true;
+          if (block.type === "text" && typeof block.text === "string") {
+            const t = cleanUserText(block.text);
+            if (t) parts.push(t);
+          } else if (block.type === "image" || block.type === "document") {
+            hasMedia = true;
+          }
+        }
+      }
+      if (!hasNonToolResult) return null;
+    }
+
+    let text = parts.join(" ").replace(/\s+/g, " ").trim();
+    if (!text && hasMedia) text = "[图片 / 附件]";
+    if (!text) return null;
+
+    const ts = parseEpochMs(rec.sentAtMs ?? rec.timestamp ?? rec.createdAt ?? rec.atMs);
+    return {
+      uuid: rec.uuid ?? rec.turnKey ?? rec.id ?? null,
+      text,
+      ts,
+    };
+  }
+
+  function extractUserPromptsFromMessages(messages) {
+    if (!Array.isArray(messages)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const rec of messages) {
+      const p = extractPromptFromRecord(rec);
+      if (!p) continue;
+      if (p.uuid && seen.has(p.uuid)) continue;
+      if (p.uuid) seen.add(p.uuid);
+      out.push({ ...p, index: out.length + 1 });
+    }
+    return out;
+  }
+
+  // ---- Time & formatting helpers ----
+  function computeSinceMs(rangeId, now = Date.now()) {
+    if (rangeId === "all") return undefined;
+    if (rangeId === "today") {
+      const d = new Date(now);
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    }
+    if (rangeId === "1d") return now - 24 * 3600_000;
+    if (rangeId === "3d") return now - 3 * 24 * 3600_000;
+    if (rangeId === "7d") return now - 7 * 24 * 3600_000;
+    if (rangeId === "30d") return now - 30 * 24 * 3600_000;
+    return undefined;
+  }
+
+  function formatRelativeTime(ts, now = Date.now()) {
+    if (!ts) return "";
+    const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+    if (diffSec < 60) return "刚刚";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m前`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h前`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 30) return `${diffDay}天前`;
+    const d = new Date(ts);
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function formatPromptTime(ts, now = Date.now()) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    const today = new Date(now);
+    const sameDay = d.getFullYear() === today.getFullYear()
+      && d.getMonth() === today.getMonth()
+      && d.getDate() === today.getDate();
+    if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function detectDarkMode() {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const m = bg && bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    if (m) {
+      const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+      return lum < 0.5;
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function tokenizeQuery(q) {
+    return String(q || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  }
+
+  function matchesTerms(text, terms) {
+    if (!terms.length) return true;
+    const lower = String(text || "").toLowerCase();
+    return terms.every((t) => lower.includes(t));
+  }
+
+  function buildSnippet(text, terms, maxLen = 190) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= maxLen || !terms.length) {
+      return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+    }
+    const lower = clean.toLowerCase();
+    const anchor = terms.reduce((a, b) => (b.length > a.length ? b : a), terms[0]);
+    let pos = lower.indexOf(anchor);
+    if (pos < 0) {
+      for (const t of terms) {
+        pos = lower.indexOf(t);
+        if (pos >= 0) break;
+      }
+    }
+    if (pos < 0) return `${clean.slice(0, maxLen)}…`;
+    const before = Math.floor(maxLen * 0.34);
+    const start = Math.max(0, pos - before);
+    const end = Math.min(clean.length, start + maxLen);
+    return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${end < clean.length ? "…" : ""}`;
+  }
+
+  function highlightHtml(text, terms) {
+    const str = String(text || "");
+    if (!terms.length) return escapeHtml(str);
+    const escaped = [...new Set(terms)]
+      .sort((a, b) => b.length - a.length)
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!escaped.length) return escapeHtml(str);
+    const re = new RegExp(`(${escaped.join("|")})`, "gi");
+    return str.split(re).map((part, i) =>
+      i % 2 === 1 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)
+    ).join("");
+  }
+
+  // ---- Project color & metadata helpers ----
+  function normalizeLabelKey(label) {
+    return String(label || "").replace(LEADING_EMOJI, "").trim().toLowerCase();
+  }
+
+  function isGenericSectionLabel(label) {
+    const norm = normalizeLabelKey(label);
+    return !norm || GENERIC_SECTION_LABELS.has(norm);
+  }
+
+  function projectNameFromCwd(cwd) {
+    if (!cwd) return "";
+    const stripped = String(cwd)
+      .replace(/[\\/]\.claude[\\/]worktrees[\\/][^\\/]+.*$/, "")
+      .replace(/[\\/]+$/, "");
+    const parts = stripped.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  }
+
+  function hashColor(name) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+    return FALLBACK_PALETTE[Math.abs(h) % FALLBACK_PALETTE.length];
+  }
+
+  function buildColorTabsMap() {
+    const map = new Map();
+    try {
+      const saved = JSON.parse(localStorage.getItem("cdm:color-tabs:projects") || "null");
+      if (saved && typeof saved === "object") {
+        for (const [name, cfg] of Object.entries(saved)) {
+          if (cfg && typeof cfg.color === "string" && cfg.color) {
+            map.set(normalizeLabelKey(name), cfg.color);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    for (const sec of document.querySelectorAll("[data-ct-section]")) {
+      const lbl = sidebar.label(sec);
+      if (!lbl) continue;
+      const color = sec.style?.getPropertyValue("--ct-accent")?.trim()
+        || getComputedStyle(sec).getPropertyValue("--ct-accent").trim();
+      if (color) map.set(normalizeLabelKey(lbl), color);
+    }
+    return map;
+  }
+
+  function readSidebarTitleMap() {
+    const map = new Map();
+    const ctColors = buildColorTabsMap();
+    for (const row of sidebar.rows()) {
+      const key = row.getAttribute("data-row-key") || "";
+      if (!key.startsWith("code:")) continue;
+      const sid = key.slice(5);
+      const btn = row.querySelector("[data-row-main-button]");
+      const domTitle = (btn?.textContent || "").replace(/\s+/g, " ").trim();
+      const sec = row.closest("[data-group-section]");
+      const secLabel = sec ? sidebar.label(sec).trim() : "";
+      let project = "";
+      let projectColor = "";
+      if (!isGenericSectionLabel(secLabel)) {
+        project = secLabel;
+        projectColor = sec.style?.getPropertyValue("--ct-accent")?.trim()
+          || getComputedStyle(sec).getPropertyValue("--ct-accent").trim()
+          || ctColors.get(normalizeLabelKey(secLabel))
+          || hashColor(secLabel);
+      }
+      map.set(sid, { domTitle, project, projectColor });
+    }
+    return { map, ctColors };
+  }
+
+  function normalizeSessionArray(raw) {
+    if (Array.isArray(raw)) return raw;
+    if (raw && typeof raw === "object") {
+      if (Array.isArray(raw.sessions)) return raw.sessions;
+      if (Array.isArray(raw.items)) return raw.items;
+      if (Array.isArray(raw.data)) return raw.data;
+      const vals = Object.values(raw);
+      if (vals.length && vals.every((v) => v && typeof v === "object" && (v.sessionId || v.id))) {
+        return vals;
+      }
+    }
+    return [];
+  }
+
+  // ---- Session metadata & LRU user-prompt cache ----
+  const PROMPT_CACHE_MAX = 260;
+  const promptCache = new Map(); // sid -> { lastActivityAt, prompts }
+  let sessionsById = new Map(); // sid -> normalized session meta
+  let sessionsList = [];
+  let sessionsLoadedAt = 0;
+  let archivedLoadedOnce = false;
+
+  function touchPromptCache(sid, entry) {
+    promptCache.delete(sid);
+    promptCache.set(sid, entry);
+    if (promptCache.size > PROMPT_CACHE_MAX) {
+      const oldestKey = promptCache.keys().next().value;
+      if (oldestKey !== undefined) promptCache.delete(oldestKey);
+    }
+  }
+
+  async function refreshSessionIndex(force = false, wantArchived = false) {
+    const now = Date.now();
+    if (!force && sessionsList.length > 0 && now - sessionsLoadedAt < 8_000 && (!wantArchived || archivedLoadedOnce)) {
+      return sessionsList;
+    }
+
+    const ls = getLocalSessionsBridge();
+    if (wantArchived && !archivedLoadedOnce && ls?.loadArchivedSessions) {
+      try {
+        await ls.loadArchivedSessions();
+        archivedLoadedOnce = true;
+      } catch {
+        // ignore
+      }
+    }
+
+    let rawSessions = [];
+    if (ls?.getSessionList) {
+      try {
+        const res = await ls.getSessionList();
+        if (wantArchived && res?.archivedPending && ls.loadArchivedSessions) {
+          await ls.loadArchivedSessions();
+          archivedLoadedOnce = true;
+          rawSessions = normalizeSessionArray(await ls.getSessionList());
+        } else {
+          rawSessions = normalizeSessionArray(res);
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    if (!rawSessions.length && ls?.getAll) {
+      try {
+        rawSessions = normalizeSessionArray(await ls.getAll());
+      } catch {
+        // ignore
+      }
+    }
+
+    const { map: domMap, ctColors } = readSidebarTitleMap();
+    const nextMap = new Map();
+
+    for (const s of rawSessions) {
+      if (!s || typeof s !== "object") continue;
+      const sid = String(s.sessionId ?? s.id ?? "");
+      if (!sid) continue;
+      const domInfo = domMap.get(sid);
+      const rawTitle = s.title || s.postTurnSummary?.title || s.taskSummary || domInfo?.domTitle || s.initialMessage || "";
+      const title = String(rawTitle).replace(/\s+/g, " ").trim() || "未命名会话";
+      const cwd = String(s.cwd || s.originCwd || s.harnessCwd || "");
+      const branch = String(s.branch || "");
+      const isArchived = Boolean(s.isArchived === true || s.lifecycleState === "archived" || s.sessionStatus === "archived");
+      const lastActivityAt = parseEpochMs(
+        s.lastActivityAt ?? s.updatedAtMs ?? s.lastMessageAt ?? s.updatedAt ?? s.updated_at ?? s.createdAt
+      );
+
+      let project = domInfo?.project || "";
+      let projectColor = domInfo?.projectColor || "";
+      if (!project) {
+        const repoName = s.repoInfo?.name || s.repo || "";
+        const candidate = (!isGenericSectionLabel(repoName) ? repoName : "")
+          || (!s.isScratchWorkspace ? projectNameFromCwd(cwd) : "");
+        if (candidate && !isGenericSectionLabel(candidate)) {
+          project = candidate;
+          projectColor = ctColors.get(normalizeLabelKey(candidate)) || hashColor(candidate);
+        } else if (s.isScratchWorkspace) {
+          project = "临时";
+          projectColor = "#94A3B8";
+        }
+      }
+
+      nextMap.set(sid, {
+        sessionId: sid,
+        title,
+        cwd,
+        branch,
+        project,
+        projectColor: projectColor || "#94A3B8",
+        lastActivityAt,
+        isArchived,
+        searchHaystack: `${title} ${project} ${branch} ${cwd}`.toLowerCase(),
+      });
+    }
+
+    // Merge any visible sidebar rows missing from IPC payload
+    for (const [sid, info] of domMap.entries()) {
+      if (nextMap.has(sid)) continue;
+      const title = info.domTitle || "未命名会话";
+      nextMap.set(sid, {
+        sessionId: sid,
+        title,
+        cwd: "",
+        branch: "",
+        project: info.project || "",
+        projectColor: info.projectColor || "#94A3B8",
+        lastActivityAt: 0,
+        isArchived: false,
+        searchHaystack: `${title} ${info.project || ""}`.toLowerCase(),
+      });
+    }
+
+    sessionsById = nextMap;
+    sessionsList = [...nextMap.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    sessionsLoadedAt = Date.now();
+    return sessionsList;
+  }
+
+  async function loadUserPromptsForSession(sid, lastActivityAt) {
+    const cached = promptCache.get(sid);
+    if (cached && cached.lastActivityAt === lastActivityAt) {
+      touchPromptCache(sid, cached);
+      return { prompts: cached.prompts, fromCache: true };
+    }
+
+    const ls = getLocalSessionsBridge();
+    let messages = null;
+    if (ls?.getTranscript) {
+      try {
+        const res = await ls.getTranscript(sid);
+        if (Array.isArray(res) && res.length) messages = res;
+        else if (Array.isArray(res?.messages) && res.messages.length) messages = res.messages;
+      } catch {
+        // fallback below
+      }
+    }
+    if (!messages && ls?.getTranscriptTail) {
+      try {
+        const res = await ls.getTranscriptTail(sid, 500);
+        if (Array.isArray(res?.messages) && res.messages.length) messages = res.messages;
+      } catch {
+        // ignore
+      }
+    }
+
+    const prompts = messages ? extractUserPromptsFromMessages(messages) : [];
+    touchPromptCache(sid, { lastActivityAt, prompts });
+    return { prompts, fromCache: false };
+  }
+
+  // ---- Jump to session & exact matched user message ----
+  function currentSessionId() {
+    const m = (location.pathname || "").match(/\/(?:epitaxy|code|chat|session)\/([^/?#]+)/);
+    if (m) return decodeURIComponent(m[1]);
+    const selected = sidebar.rows().find((r) =>
+      r.getAttribute("data-selected") === "true"
+      || r.querySelector('[data-selected="true"], [aria-current="page"]')
+    );
+    const key = selected?.getAttribute("data-row-key") || "";
+    return key.startsWith("code:") ? key.slice(5) : key;
+  }
+
+  function fiberOf(el) {
+    if (!el) return null;
+    for (const key of Object.keys(el)) {
+      if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return el[key];
+    }
+    return null;
+  }
+
+  function isVisibleRect(r) {
+    return Boolean(r && r.width >= 320 && r.height >= 180);
+  }
+
+  function findVisibleEl(selector, root = document) {
+    if (!root) return null;
+    for (const el of root.querySelectorAll(selector)) {
+      if (isVisibleRect(el.getBoundingClientRect())) return el;
+    }
+    return null;
+  }
+
+  function findTranscriptRegion() {
+    return findVisibleEl("[data-epitaxy-transcript-region]")
+      || findVisibleEl('[data-testid="epitaxy-virtual-transcript"]')
+      || findVisibleEl("[data-epitaxy-chat-column]")
+      || null;
+  }
+
+  function findActiveTranscriptRoot() {
+    const region = findTranscriptRegion();
+    if (region) {
+      const virtual = findVisibleEl('[data-testid="epitaxy-virtual-transcript"]', region)
+        || region.querySelector('[data-testid="epitaxy-virtual-transcript"]');
+      if (virtual) return virtual;
+      const list = findVisibleEl("[data-transcript-list]", region)
+        || region.querySelector("[data-transcript-list]");
+      if (list) return list;
+      return region;
+    }
+    return findVisibleEl('[data-testid="epitaxy-virtual-transcript"]')
+      || findVisibleEl("[data-transcript-list]")
+      || null;
+  }
+
+  function isVirtualRowsArray(arr) {
+    if (!Array.isArray(arr) || !arr.length) return false;
+    const isRow = (item) => Boolean(
+      item && typeof item === "object"
+      && (item.kind === "user" || item.kind === "assistant" || item.kind === "assistantItem" || item.kind === "rendererItem")
+      && (item.entry?.id || item.entryId)
+    );
+    const headEnd = Math.min(arr.length, 24);
+    for (let i = 0; i < headEnd; i++) if (isRow(arr[i])) return true;
+    const tailStart = Math.max(headEnd, arr.length - 24);
+    for (let i = tailStart; i < arr.length; i++) if (isRow(arr[i])) return true;
+    return false;
+  }
+
+  function findTranscriptFiberApi() {
+    const activeRoot = findActiveTranscriptRoot();
+    const region = findTranscriptRegion();
+    const starts = [];
+    const addStart = (el) => { if (el && !starts.includes(el)) starts.push(el); };
+    addStart(activeRoot);
+    addStart(region);
+    if (region) {
+      addStart(region.querySelector('[data-testid="epitaxy-virtual-transcript"]'));
+      addStart(region.querySelector("[data-transcript-list]"));
+    }
+
+    let handle = null;
+    let rows = null;
+    let follow = null;
+    const visited = new Set();
+
+    const inspectVal = (val) => {
+      if (!val || typeof val !== "object") return;
+      if (!handle && typeof val.scrollToEntry === "function") handle = val;
+      if (!handle && typeof val.current?.scrollToEntry === "function") handle = val.current;
+      if (!follow && typeof val.setPinned === "function" && typeof val.isPinned === "function") follow = val;
+      if (!follow && typeof val.current?.setPinned === "function" && typeof val.current?.isPinned === "function") follow = val.current;
+      if (!rows && isVirtualRowsArray(val)) rows = val;
+      if (!rows && isVirtualRowsArray(val.current)) rows = val.current;
+    };
+
+    for (const node of starts) {
+      let fiber = fiberOf(node);
+      for (let depth = 0; fiber && depth < 42; depth++, fiber = fiber.return) {
+        if (visited.has(fiber)) break;
+        visited.add(fiber);
+        inspectVal(fiber.ref);
+        const props = fiber.memoizedProps;
+        if (props && typeof props === "object") {
+          inspectVal(props.ref);
+          inspectVal(props.messagesRef);
+          if (props.visibility && typeof props.visibility === "object") inspectVal(props.visibility.messagesRef);
+          if (!rows && isVirtualRowsArray(props.rows)) rows = props.rows;
+        }
+        let hook = fiber.memoizedState;
+        for (let h = 0; hook && h < 72; h++, hook = hook.next) {
+          const val = hook.memoizedState;
+          if (!val || typeof val !== "object") continue;
+          inspectVal(val);
+          if (val.follow) inspectVal(val.follow);
+          if (val.api?.follow) inspectVal(val.api.follow);
+        }
+        if (handle && rows && follow) break;
+      }
+      if (handle && rows && follow) break;
+    }
+    return { handle, rows, follow };
+  }
+
+  function readFiberRowUserText(row) {
+    const entry = row?.entry;
+    if (!entry) return "";
+    if (Array.isArray(entry.items)) {
+      const parts = [];
+      for (const it of entry.items) {
+        if (!it) continue;
+        if (typeof it === "string") {
+          const t = cleanUserText(it);
+          if (t) parts.push(t);
+        } else if (typeof it.text === "string") {
+          const t = cleanUserText(it.text);
+          if (t) parts.push(t);
+        } else if (typeof it.content === "string") {
+          const t = cleanUserText(it.content);
+          if (t) parts.push(t);
+        }
+      }
+      if (parts.length) return parts.join(" ").replace(/\s+/g, " ").trim();
+    }
+    if (typeof entry.text === "string") return cleanUserText(entry.text);
+    if (typeof entry.content === "string") return cleanUserText(entry.content);
+    return "";
+  }
+
+  function resolveEntryId(targetPrompt, fiberApi) {
+    const rows = fiberApi?.rows;
+    if (Array.isArray(rows) && rows.length) {
+      const userRows = rows.filter((r) => r && r.kind === "user" && r.entry?.id);
+      if (targetPrompt.uuid) {
+        const byId = userRows.find((r) => r.entry.id === targetPrompt.uuid || r.entry.sourceUuid === targetPrompt.uuid);
+        if (byId) return byId.entry.id;
+      }
+      const needle = normalizeMatchKey(targetPrompt.text);
+      if (needle) {
+        for (const r of userRows) {
+          const rKey = normalizeMatchKey(readFiberRowUserText(r));
+          if (!rKey) continue;
+          if (rKey === needle || (needle.length >= 16 && (rKey.startsWith(needle.slice(0, 32)) || needle.startsWith(rKey.slice(0, 32))))) {
+            return r.entry.id;
+          }
+        }
+      }
+    }
+    return targetPrompt.uuid || null;
+  }
+
+  function findRowInLiveDom(targetPrompt, entryId) {
+    const col = findActiveTranscriptRoot() || findTranscriptRegion() || document;
+    const ids = [];
+    if (entryId) ids.push(entryId);
+    if (targetPrompt.uuid && targetPrompt.uuid !== entryId) ids.push(targetPrompt.uuid);
+    for (const id of ids) {
+      const esc = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id.replace(/"/g, '\\"');
+      const byEntry = col.querySelector(`[data-epitaxy-entry="${esc}"]`);
+      if (byEntry) return byEntry;
+      const byTurn = col.querySelector(`[data-turn-key="${esc}"]`);
+      if (byTurn) return byTurn.closest("[data-epitaxy-entry], [data-transcript-row]") || byTurn;
+      const byKey = col.querySelector(`[data-entry-key="${esc}"]`);
+      if (byKey) return byKey.closest("[data-epitaxy-entry], [data-transcript-row]") || byKey;
+    }
+
+    const needle = normalizeMatchKey(targetPrompt.text);
+    if (!needle) return null;
+    for (const el of col.querySelectorAll('[data-cds="UserMessage"], [data-testid="user-message"]')) {
+      const row = el.closest("[data-epitaxy-entry], [data-transcript-row]") || el;
+      const cleaned = normalizeMatchKey(cleanUserText(el.textContent || ""));
+      if (!cleaned) continue;
+      if (cleaned === needle || (needle.length >= 16 && (cleaned.startsWith(needle.slice(0, 32)) || needle.startsWith(cleaned.slice(0, 32))))) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  let activeHighlightEl = null;
+  let activeHighlightTimer = null;
+  let activeLocateCancel = null;
+
+  function clearHighlight() {
+    if (activeHighlightTimer) clearTimeout(activeHighlightTimer);
+    activeHighlightTimer = null;
+    if (activeHighlightEl) {
+      activeHighlightEl.removeAttribute("data-ss-highlight");
+      activeHighlightEl = null;
+    }
+  }
+
+  function highlightAndAlignRow(row, fiberApi) {
+    if (!row || !row.isConnected) return;
+    try { fiberApi?.handle?.releaseFollow?.(); } catch { /* ignore */ }
+    try { if (fiberApi?.follow?.isPinned?.()) fiberApi.follow.setPinned(false); } catch { /* ignore */ }
+
+    const reg = row.closest("[data-epitaxy-transcript-region]") || findTranscriptRegion();
+    const stickyRaw = reg ? Number.parseFloat(reg.style.getPropertyValue("--epitaxy-sticky-prompt-end")) : 0;
+    const marginTop = Math.round((Number.isFinite(stickyRaw) && stickyRaw > 0 ? stickyRaw : 0) + 28);
+
+    const sc = fiberApi?.handle?.getScrollElement?.() || findActiveTranscriptRoot();
+    if (sc && sc.isConnected && sc.scrollHeight > sc.clientHeight + 2) {
+      const sRect = sc.getBoundingClientRect();
+      const rRect = row.getBoundingClientRect();
+      const maxScroll = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      const targetTop = Math.max(0, Math.min(maxScroll, Math.round(sc.scrollTop + rRect.top - sRect.top - marginTop)));
+      if (typeof sc.scrollTo === "function") sc.scrollTo({ top: targetTop, behavior: "smooth" });
+      else sc.scrollTop = targetTop;
+    } else {
+      row.style.scrollMarginTop = `${marginTop}px`;
+      row.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    clearHighlight();
+    const bubble = row.querySelector(".cds-user-message-body")?.closest?.('[data-cds="UserMessage"] > div')
+      || row.querySelector('[data-testid="user-message"], [data-cds="UserMessage"]')
+      || row;
+    void bubble.offsetWidth;
+    bubble.setAttribute("data-ss-highlight", "1");
+    activeHighlightEl = bubble;
+    activeHighlightTimer = setTimeout(() => {
+      row.style.removeProperty("scroll-margin-top");
+      clearHighlight();
+    }, 2650);
+  }
+
+  function scheduleLocatePrompt(targetSid, targetPrompt) {
+    if (!JUMP_TO_MATCHED || !targetPrompt) return;
+    if (activeLocateCancel) activeLocateCancel();
+
+    let canceled = false;
+    let pollTimer = null;
+    const recheckTimers = [];
+    const deadline = Date.now() + 4_800;
+    let scrolledViaHandle = false;
+
+    const onUserInteract = () => cancel();
+    window.addEventListener("wheel", onUserInteract, { capture: true, passive: true });
+    window.addEventListener("pointerdown", onUserInteract, { capture: true, passive: true });
+
+    const cancel = () => {
+      if (canceled) return;
+      canceled = true;
+      if (pollTimer) clearTimeout(pollTimer);
+      for (const t of recheckTimers) clearTimeout(t);
+      window.removeEventListener("wheel", onUserInteract, true);
+      window.removeEventListener("pointerdown", onUserInteract, true);
+      if (activeLocateCancel === cancel) activeLocateCancel = null;
+    };
+    activeLocateCancel = cancel;
+
+    const tryLocate = () => {
+      if (canceled) return;
+      if (Date.now() > deadline) {
+        cancel();
+        return;
+      }
+      const cur = currentSessionId();
+      if (cur && cur !== targetSid) {
+        pollTimer = setTimeout(tryLocate, 110);
+        return;
+      }
+
+      const fiberApi = findTranscriptFiberApi();
+      const entryId = resolveEntryId(targetPrompt, fiberApi);
+      const liveRow = findRowInLiveDom(targetPrompt, entryId);
+      if (liveRow) {
+        highlightAndAlignRow(liveRow, fiberApi);
+        // Guard against Claude's post-switch auto-scroll-to-bottom without fighting user scroll.
+        for (const delay of [340, 780]) {
+          recheckTimers.push(setTimeout(() => {
+            if (canceled) return;
+            const latestFiber = findTranscriptFiberApi();
+            const r = findRowInLiveDom(targetPrompt, resolveEntryId(targetPrompt, latestFiber));
+            if (r) highlightAndAlignRow(r, latestFiber);
+          }, delay));
+        }
+        recheckTimers.push(setTimeout(cancel, 1050));
+        return;
+      }
+
+      if (!scrolledViaHandle && entryId && fiberApi?.handle?.scrollToEntry) {
+        scrolledViaHandle = true;
+        try {
+          fiberApi.handle.releaseFollow?.();
+          if (fiberApi.follow?.isPinned?.()) fiberApi.follow.setPinned(false);
+          fiberApi.handle.scrollToEntry(entryId, { align: "start" });
+        } catch {
+          // ignore
+        }
+      }
+
+      pollTimer = setTimeout(tryLocate, 130);
+    };
+
+    pollTimer = setTimeout(tryLocate, 120);
+  }
+
+  function navigateToSession(sid) {
+    if (!sid) return;
+    if (currentSessionId() === sid) return;
+
+    // 1. Prefer clicking the live sidebar row if present
+    const liveRow = sidebar.rows().find((r) => r.getAttribute("data-row-key") === `code:${sid}`);
+    if (liveRow) {
+      const section = liveRow.closest("[data-group-section]");
+      if (section && !sidebar.isOpen(section)) {
+        section.querySelector("[data-group-toggle]")?.click();
+      }
+      const mainBtn = liveRow.querySelector("[data-row-main-button]") || liveRow;
+      mainBtn.click();
+      return;
+    }
+
+    // 2. Fallback for archived or off-screen sessions: SPA route navigation preserving active route prefix
+    const prefixMatch = (location.pathname || "").match(/^\/(epitaxy|code)\//);
+    const routePrefix = prefixMatch ? `/${prefixMatch[1]}` : "/code";
+    const targetPath = `${routePrefix}/${encodeURIComponent(sid)}`;
+    try {
+      window.history.pushState(window.history.state, "", targetPath);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    } catch {
+      location.href = targetPath;
+    }
+    try {
+      getLocalSessionsBridge()?.setFocusedSession?.(sid);
+    } catch {
+      // ignore
+    }
+  }
+
+  function openResult(item, specificPrompt = null) {
+    const promptToLocate = specificPrompt || item.userHits?.[0] || null;
+    closeModal();
+    navigateToSession(item.sessionId);
+    if (promptToLocate) {
+      scheduleLocatePrompt(item.sessionId, promptToLocate);
+    }
+  }
+
+  // ---- Native ⌘K passthrough ----
+  let bypassCmdKOnce = false;
+  function openNativeCommandPalette() {
+    closeModal();
+    bypassCmdKOnce = true;
+    setTimeout(() => {
+      try {
+        const nativeSearchBtn = document.querySelector(
+          '[data-testid="sidebar-search-button"], [aria-label*="Search sessions"], [aria-label*="Search conversations"], [aria-label*="搜索"]'
+        );
+        if (nativeSearchBtn && !nativeSearchBtn.hasAttribute("data-ss-entry")) {
+          nativeSearchBtn.click();
+        } else {
+          const ev = new KeyboardEvent("keydown", {
+            key: "k",
+            code: "KeyK",
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          });
+          (document.activeElement || document.body || window).dispatchEvent(ev);
+        }
+      } finally {
+        setTimeout(() => { bypassCmdKOnce = false; }, 120);
+      }
+    }, 30);
+  }
+
+  // ---- Modal state ----
+  function loadInitialFilter(key, fallback, validSet) {
+    if (!REMEMBER_FILTERS) return fallback;
+    const saved = api.storage.get(key);
+    if (validSet && validSet.has(saved)) return saved;
+    if (!validSet && typeof saved === "boolean") return saved;
+    return fallback;
+  }
+
+  let isOpen = false;
+  let scope = loadInitialFilter("scope", DEFAULT_SCOPE, new Set(SCOPES.map((s) => s.id)));
+  let timeRange = loadInitialFilter("timeRange", DEFAULT_TIME_RANGE, new Set(TIME_RANGES.map((r) => r.id)));
+  let includeArchived = loadInitialFilter("includeArchived", DEFAULT_INCLUDE_ARCHIVED, null);
+  let query = "";
+  let isComposing = false;
+  let selectedIdx = 0;
+  let expandedSessions = new Set();
+
+  let searchSeq = 0;
+  let debounceTimer = null;
+  let renderRaf = 0;
+  let currentResults = [];
+  let statusText = "";
+  let statusMeta = "";
+  let isSearching = false;
+  let lastSearchStats = {
+    query: "",
+    scope,
+    timeRange,
+    includeArchived,
+    sinceMs: null,
+    workerCandidates: 0,
+    refinedCount: 0,
+    cacheHits: 0,
+    resultCount: 0,
+    elapsedMs: 0,
+  };
+
+  // ---- Build modal DOM (mounted on document.body, React-safe) ----
+  const rootEl = document.createElement("div");
+  rootEl.setAttribute("data-ss-root", "");
+  rootEl.hidden = true;
+
+  const backdropEl = document.createElement("div");
+  backdropEl.className = "ss-backdrop";
+  backdropEl.addEventListener("click", () => closeModal());
+  rootEl.appendChild(backdropEl);
+
+  const modalEl = document.createElement("div");
+  modalEl.className = "ss-modal";
+  modalEl.setAttribute("role", "dialog");
+  modalEl.setAttribute("aria-modal", "true");
+  modalEl.setAttribute("aria-label", "增强搜索");
+
+  // Input row
+  const inputRow = document.createElement("div");
+  inputRow.className = "ss-input-row";
+
+  const inputIco = document.createElement("span");
+  inputIco.className = "ss-input-ico";
+  inputIco.innerHTML = ICONS.search;
+
+  const inputEl = document.createElement("input");
+  inputEl.type = "text";
+  inputEl.className = "ss-input";
+  inputEl.placeholder = "搜索对话历史…（支持空格多关键词，输入 > 打开原生命令）";
+  inputEl.autocomplete = "off";
+  inputEl.spellcheck = false;
+
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "ss-clear-btn";
+  clearBtn.title = "清空关键词";
+  clearBtn.innerHTML = ICONS.close;
+  clearBtn.hidden = true;
+  clearBtn.addEventListener("click", () => {
+    inputEl.value = "";
+    query = "";
+    clearBtn.hidden = true;
+    inputEl.focus();
+    triggerSearch(true);
+  });
+
+  const nativeBtn = document.createElement("button");
+  nativeBtn.type = "button";
+  nativeBtn.className = "ss-native-btn";
+  nativeBtn.textContent = "原生 ⌘K";
+  nativeBtn.title = "打开 Claude 原生命令面板（或按 ⇧⌘K）";
+  nativeBtn.addEventListener("click", openNativeCommandPalette);
+
+  inputRow.appendChild(inputIco);
+  inputRow.appendChild(inputEl);
+  inputRow.appendChild(clearBtn);
+  inputRow.appendChild(nativeBtn);
+  modalEl.appendChild(inputRow);
+
+  // Filter strip
+  const filterRow = document.createElement("div");
+  filterRow.className = "ss-filters";
+
+  const scopeSeg = document.createElement("div");
+  scopeSeg.className = "ss-seg";
+  const scopeBtns = new Map();
+  for (const s of SCOPES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ss-seg-btn";
+    b.textContent = s.label;
+    b.addEventListener("click", () => setScope(s.id));
+    scopeSeg.appendChild(b);
+    scopeBtns.set(s.id, b);
+  }
+  filterRow.appendChild(scopeSeg);
+
+  const rangeSeg = document.createElement("div");
+  rangeSeg.className = "ss-seg";
+  const rangeBtns = new Map();
+  for (const r of TIME_RANGES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ss-seg-btn";
+    b.textContent = r.label;
+    b.addEventListener("click", () => setTimeRange(r.id));
+    rangeSeg.appendChild(b);
+    rangeBtns.set(r.id, b);
+  }
+  filterRow.appendChild(rangeSeg);
+
+  const archivedBtn = document.createElement("button");
+  archivedBtn.type = "button";
+  archivedBtn.className = "ss-toggle-pill";
+  archivedBtn.innerHTML = `${ICONS.archive}<span>含归档</span>`;
+  archivedBtn.addEventListener("click", () => {
+    includeArchived = !includeArchived;
+    if (REMEMBER_FILTERS) api.storage.set("includeArchived", includeArchived);
+    syncFilterControls();
+    triggerSearch(true);
+  });
+  filterRow.appendChild(archivedBtn);
+  modalEl.appendChild(filterRow);
+
+  // Status bar
+  const statusBar = document.createElement("div");
+  statusBar.className = "ss-status-bar";
+  const statusLeft = document.createElement("div");
+  statusLeft.className = "ss-status-left";
+  const spinnerEl = document.createElement("span");
+  spinnerEl.className = "ss-spinner";
+  spinnerEl.hidden = true;
+  const statusTextEl = document.createElement("span");
+  statusLeft.appendChild(spinnerEl);
+  statusLeft.appendChild(statusTextEl);
+  const statusMetaEl = document.createElement("span");
+  statusMetaEl.className = "ss-status-meta";
+  statusBar.appendChild(statusLeft);
+  statusBar.appendChild(statusMetaEl);
+  modalEl.appendChild(statusBar);
+
+  // Command passthrough banner (for '>')
+  const cmdBanner = document.createElement("div");
+  cmdBanner.className = "ss-cmd-banner";
+  cmdBanner.hidden = true;
+  cmdBanner.innerHTML = `<span>按 <b>Enter</b> 打开 Claude 原生命令面板执行操作</span><span>${ICONS.arrow}</span>`;
+  cmdBanner.addEventListener("click", openNativeCommandPalette);
+  modalEl.appendChild(cmdBanner);
+
+  // Results list
+  const listEl = document.createElement("div");
+  listEl.className = "ss-list";
+  modalEl.appendChild(listEl);
+
+  // Footer
+  const footerEl = document.createElement("div");
+  footerEl.className = "ss-footer";
+  footerEl.innerHTML = `<div class="ss-hints">`
+    + `<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>`
+    + `<span><kbd>↵</kbd> 打开${JUMP_TO_MATCHED ? "并定位" : ""}</span>`
+    + `<span><kbd>Tab</kbd> 切消息范围</span>`
+    + `<span><kbd>⌥1~6</kbd> 切时间窗</span>`
+    + `<span><kbd>Esc</kbd> 关闭</span>`
+    + `</div>`
+    + `<span>Smart Search</span>`;
+  modalEl.appendChild(footerEl);
+
+  rootEl.appendChild(modalEl);
+  document.body.appendChild(rootEl);
+
+  function syncFilterControls() {
+    for (const [id, btn] of scopeBtns) {
+      btn.setAttribute("data-active", id === scope ? "1" : "0");
+    }
+    for (const [id, btn] of rangeBtns) {
+      btn.setAttribute("data-active", id === timeRange ? "1" : "0");
+    }
+    archivedBtn.setAttribute("data-active", includeArchived ? "1" : "0");
+    updateSidebarEntry();
+  }
+
+  function setScope(nextScope) {
+    if (scope === nextScope) return;
+    scope = nextScope;
+    if (REMEMBER_FILTERS) api.storage.set("scope", scope);
+    syncFilterControls();
+    triggerSearch(true);
+    inputEl.focus();
+  }
+
+  function setTimeRange(nextRange) {
+    if (timeRange === nextRange) return;
+    timeRange = nextRange;
+    if (REMEMBER_FILTERS) api.storage.set("timeRange", timeRange);
+    syncFilterControls();
+    triggerSearch(true);
+    inputEl.focus();
+  }
+
+  function updateStatusBar() {
+    spinnerEl.hidden = !isSearching;
+    statusTextEl.textContent = statusText;
+    statusMetaEl.textContent = statusMeta;
+  }
+
+  function scheduleRenderList() {
+    if (renderRaf) return;
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      renderResults();
+    });
+  }
+
+  function renderResults() {
+    updateStatusBar();
+    const terms = tokenizeQuery(query);
+    const now = Date.now();
+    listEl.innerHTML = "";
+
+    if (!currentResults.length) {
+      const empty = document.createElement("div");
+      empty.className = "ss-empty";
+      const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+      const scopeLabel = SCOPES.find((s) => s.id === scope)?.label || scope;
+      if (isSearching) {
+        empty.innerHTML = `<div>正在${rangeLabel}内检索「${escapeHtml(query.trim())}」…</div>`
+          + `<div class="ss-empty-sub">范围：${scopeLabel}</div>`;
+      } else if (!query.trim()) {
+        empty.innerHTML = `<div>${rangeLabel}内暂无对话记录</div>`
+          + `<div class="ss-empty-sub">可扩大时间范围或勾选「含归档」</div>`;
+      } else {
+        empty.innerHTML = `<div>未在${rangeLabel}找到匹配「${escapeHtml(query.trim())}」的${scopeLabel}</div>`
+          + `<div class="ss-empty-sub">可以放宽时间范围、切换到「全部消息」或包含已归档会话</div>`;
+        const actions = document.createElement("div");
+        actions.className = "ss-empty-actions";
+        if (timeRange !== "all") {
+          const nextR = timeRange === "today" ? "3d" : (timeRange === "1d" ? "3d" : (timeRange === "3d" ? "7d" : "all"));
+          const nextLbl = TIME_RANGES.find((r) => r.id === nextR)?.label || "全部";
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "ss-empty-btn";
+          b.textContent = `扩大到${nextLbl}`;
+          b.addEventListener("click", () => setTimeRange(nextR));
+          actions.appendChild(b);
+        }
+        if (scope === "user-only") {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "ss-empty-btn";
+          b.textContent = "改搜全部消息";
+          b.addEventListener("click", () => setScope("all"));
+          actions.appendChild(b);
+        }
+        if (!includeArchived) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "ss-empty-btn";
+          b.textContent = "包含已归档";
+          b.addEventListener("click", () => {
+            includeArchived = true;
+            if (REMEMBER_FILTERS) api.storage.set("includeArchived", true);
+            syncFilterControls();
+            triggerSearch(true);
+          });
+          actions.appendChild(b);
+        }
+        if (actions.childNodes.length) empty.appendChild(actions);
+      }
+      listEl.appendChild(empty);
+      return;
+    }
+
+    if (selectedIdx >= currentResults.length) selectedIdx = currentResults.length - 1;
+    if (selectedIdx < 0) selectedIdx = 0;
+
+    const frag = document.createDocumentFragment();
+    currentResults.forEach((item, idx) => {
+      const card = document.createElement("div");
+      card.className = "ss-card";
+      card.setAttribute("data-idx", String(idx));
+      if (idx === selectedIdx) card.setAttribute("data-selected", "1");
+
+      card.addEventListener("mouseenter", () => {
+        if (selectedIdx === idx) return;
+        const prev = listEl.querySelector('.ss-card[data-selected="1"]');
+        if (prev) prev.removeAttribute("data-selected");
+        selectedIdx = idx;
+        card.setAttribute("data-selected", "1");
+      });
+
+      card.addEventListener("click", (e) => {
+        if (e.target instanceof Element && e.target.closest(".ss-expand-btn, .ss-hit-row")) return;
+        openResult(item, item.userHits?.[0] || null);
+      });
+
+      const head = document.createElement("div");
+      head.className = "ss-card-head";
+
+      const titleEl = document.createElement("div");
+      titleEl.className = "ss-card-title";
+      titleEl.innerHTML = highlightHtml(item.title, terms);
+      titleEl.title = item.title;
+      head.appendChild(titleEl);
+
+      if (item.project) {
+        const proj = document.createElement("span");
+        proj.className = "ss-proj-pill";
+        proj.style.setProperty("--ss-proj-color", item.projectColor || "#94A3B8");
+        proj.innerHTML = `<span class="ss-proj-dot"></span><span>${escapeHtml(item.project)}</span>`;
+        head.appendChild(proj);
+      }
+
+      if (item.isArchived) {
+        const arch = document.createElement("span");
+        arch.className = "ss-arch-tag";
+        arch.textContent = "归档";
+        head.appendChild(arch);
+      }
+
+      if (item.userHits && item.userHits.length > 0) {
+        const badge = document.createElement("span");
+        badge.className = "ss-hit-count";
+        badge.innerHTML = `${ICONS.user}<span>${item.userHits.length} 条</span>`;
+        head.appendChild(badge);
+      }
+
+      const relTime = formatRelativeTime(item.lastActivityAt, now);
+      if (relTime) {
+        const timeEl = document.createElement("span");
+        timeEl.className = "ss-time";
+        timeEl.textContent = relTime;
+        head.appendChild(timeEl);
+      }
+      card.appendChild(head);
+
+      // Render hits (multi-hit for user-only, or worker snippet for all-messages)
+      if (item.userHits && item.userHits.length > 0) {
+        const hitsBox = document.createElement("div");
+        hitsBox.className = "ss-hits";
+        const isExpanded = expandedSessions.has(item.sessionId);
+        const visibleHits = isExpanded ? item.userHits.slice(0, 8) : item.userHits.slice(0, 1);
+
+        for (const hit of visibleHits) {
+          const row = document.createElement("div");
+          row.className = "ss-hit-row";
+          row.title = JUMP_TO_MATCHED ? "点击打开会话并定位到该条用户消息" : "点击打开会话";
+          row.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openResult(item, hit);
+          });
+
+          const role = document.createElement("span");
+          role.className = "ss-hit-role";
+          role.innerHTML = `${ICONS.user}<span>#${hit.index}</span>`;
+          row.appendChild(role);
+
+          const textEl = document.createElement("div");
+          textEl.className = "ss-hit-text";
+          textEl.innerHTML = highlightHtml(buildSnippet(hit.text, terms, 195), terms);
+          row.appendChild(textEl);
+
+          const tsText = formatPromptTime(hit.ts, now);
+          if (tsText) {
+            const tsEl = document.createElement("span");
+            tsEl.className = "ss-hit-ts";
+            tsEl.textContent = tsText;
+            row.appendChild(tsEl);
+          }
+          hitsBox.appendChild(row);
+        }
+
+        if (item.userHits.length > 1) {
+          const moreBtn = document.createElement("button");
+          moreBtn.type = "button";
+          moreBtn.className = "ss-expand-btn";
+          const extra = item.userHits.length - 1;
+          moreBtn.textContent = isExpanded
+            ? "收起其余命中"
+            : `展开其余 ${extra} 条用户消息命中${item.userHits.length > 8 ? "（最多显示 8 条）" : ""}`;
+          moreBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (isExpanded) expandedSessions.delete(item.sessionId);
+            else expandedSessions.add(item.sessionId);
+            renderResults();
+          });
+          hitsBox.appendChild(moreBtn);
+        }
+        card.appendChild(hitsBox);
+      } else if (item.snippet) {
+        const hitsBox = document.createElement("div");
+        hitsBox.className = "ss-hits";
+        const row = document.createElement("div");
+        row.className = "ss-hit-row";
+        row.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openResult(item, null);
+        });
+        const role = document.createElement("span");
+        role.className = "ss-hit-role";
+        role.setAttribute("data-kind", "any");
+        role.textContent = "正文";
+        row.appendChild(role);
+
+        const textEl = document.createElement("div");
+        textEl.className = "ss-hit-text";
+        textEl.innerHTML = highlightHtml(buildSnippet(item.snippet, terms, 195), terms);
+        row.appendChild(textEl);
+        hitsBox.appendChild(row);
+        card.appendChild(hitsBox);
+      } else if (item.matchKind === "title" && terms.length > 0) {
+        const hitsBox = document.createElement("div");
+        hitsBox.className = "ss-hits";
+        const row = document.createElement("div");
+        row.className = "ss-hit-row";
+        row.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openResult(item, null);
+        });
+        const role = document.createElement("span");
+        role.className = "ss-hit-role";
+        role.setAttribute("data-kind", "any");
+        role.textContent = "标题";
+        row.appendChild(role);
+
+        const textEl = document.createElement("div");
+        textEl.className = "ss-hit-text";
+        const metaLine = [item.branch ? `分支 ${item.branch}` : "", item.cwd].filter(Boolean).join(" · ");
+        textEl.innerHTML = metaLine ? highlightHtml(metaLine, terms) : "匹配会话标题或项目";
+        row.appendChild(textEl);
+        hitsBox.appendChild(row);
+        card.appendChild(hitsBox);
+      }
+
+      frag.appendChild(card);
+    });
+
+    listEl.appendChild(frag);
+    ensureSelectedVisible();
+  }
+
+  function ensureSelectedVisible() {
+    const sel = listEl.querySelector('.ss-card[data-selected="1"]');
+    if (sel) sel.scrollIntoView({ block: "nearest" });
+  }
+
+  // ---- Core 3-tier search execution ----
+  function triggerSearch(immediate = false) {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    const trimmed = query.trim();
+    cmdBanner.hidden = !trimmed.startsWith(">");
+    if (immediate || !trimmed || scope === "title-only") {
+      void executeSearch(trimmed);
+    } else {
+      // Run Tier 0 immediately for title-only / empty preview, debounce backend worker IPC
+      void executeSearch(trimmed, true);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void executeSearch(trimmed, false);
+      }, 240);
+    }
+  }
+
+  async function executeSearch(trimmed, tier0Only = false) {
+    const seq = ++searchSeq;
+    const t0 = performance.now();
+    const now = Date.now();
+    const sinceMs = computeSinceMs(timeRange, now);
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+    const scopeLabel = SCOPES.find((s) => s.id === scope)?.label || scope;
+    const terms = tokenizeQuery(trimmed);
+
+    const allSessions = await refreshSessionIndex(false, includeArchived);
+    if (seq !== searchSeq) return;
+
+    const inScopeSessions = allSessions.filter((s) => {
+      if (!includeArchived && s.isArchived) return false;
+      if (sinceMs !== undefined && s.lastActivityAt && s.lastActivityAt < sinceMs) return false;
+      if (sinceMs !== undefined && !s.lastActivityAt) return false;
+      return true;
+    });
+
+    // Empty query: show recent sessions inside current time window
+    if (!trimmed) {
+      isSearching = false;
+      selectedIdx = 0;
+      currentResults = inScopeSessions.slice(0, MAX_RESULTS).map((s) => ({
+        ...s,
+        matchKind: "recent",
+        snippet: "",
+        userHits: [],
+      }));
+      statusText = `${rangeLabel}最近对话（共 ${inScopeSessions.length} 个会话）`;
+      statusMeta = `${scopeLabel} · 已缓存 ${promptCache.size}`;
+      lastSearchStats = {
+        query: "",
+        scope,
+        timeRange,
+        includeArchived,
+        sinceMs: sinceMs ?? null,
+        workerCandidates: 0,
+        refinedCount: 0,
+        cacheHits: 0,
+        resultCount: currentResults.length,
+        elapsedMs: Math.round(performance.now() - t0),
+      };
+      renderResults();
+      return;
+    }
+
+    // Tier 0: instant title/project/branch match
+    const titleMatches = inScopeSessions
+      .filter((s) => matchesTerms(s.searchHaystack, terms))
+      .slice(0, MAX_RESULTS);
+
+    if (scope === "title-only") {
+      isSearching = false;
+      selectedIdx = 0;
+      currentResults = titleMatches.map((s) => ({
+        ...s,
+        matchKind: "title",
+        snippet: "",
+        userHits: [],
+      }));
+      statusText = `标题匹配 ${currentResults.length} 个会话（${rangeLabel}共 ${inScopeSessions.length} 个）`;
+      statusMeta = `${Math.round(performance.now() - t0)}ms`;
+      lastSearchStats = {
+        query: trimmed,
+        scope,
+        timeRange,
+        includeArchived,
+        sinceMs: sinceMs ?? null,
+        workerCandidates: 0,
+        refinedCount: 0,
+        cacheHits: 0,
+        resultCount: currentResults.length,
+        elapsedMs: Math.round(performance.now() - t0),
+      };
+      renderResults();
+      return;
+    }
+
+    // Native worker requires >= 2 chars; handle 1-char queries cleanly using cached transcripts + titles
+    if (trimmed.length < 2) {
+      isSearching = false;
+      selectedIdx = 0;
+      if (scope === "user-only") {
+        const cachedHits = [];
+        for (const s of inScopeSessions) {
+          const cached = promptCache.get(s.sessionId);
+          if (!cached) continue;
+          const hits = cached.prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+          if (hits.length) {
+            cachedHits.push({ ...s, matchKind: "user", snippet: "", userHits: hits });
+            if (cachedHits.length >= MAX_RESULTS) break;
+          }
+        }
+        currentResults = cachedHits;
+        statusText = "输入至少 2 个字符检索完整对话正文（当前仅显示已缓存命中）";
+      } else {
+        currentResults = titleMatches.map((s) => ({ ...s, matchKind: "title", snippet: "", userHits: [] }));
+        statusText = "输入至少 2 个字符检索对话正文（当前显示标题匹配）";
+      }
+      statusMeta = `${currentResults.length} 条`;
+      renderResults();
+      return;
+    }
+
+    // Immediate visual feedback during debounce
+    if (tier0Only) {
+      isSearching = true;
+      selectedIdx = 0;
+      if (scope === "all") {
+        currentResults = titleMatches.map((s) => ({ ...s, matchKind: "title", snippet: "", userHits: [] }));
+      } else {
+        // Show already-cached user-only hits instantly while waiting for debounce
+        const instantCached = [];
+        for (const s of inScopeSessions) {
+          const cached = promptCache.get(s.sessionId);
+          if (!cached || cached.lastActivityAt !== s.lastActivityAt) continue;
+          const hits = cached.prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+          if (hits.length) {
+            instantCached.push({ ...s, matchKind: "user", snippet: "", userHits: hits });
+            if (instantCached.length >= MAX_RESULTS) break;
+          }
+        }
+        currentResults = instantCached;
+      }
+      statusText = `正在${rangeLabel}内检索${scopeLabel}…`;
+      statusMeta = `${inScopeSessions.length} 会话候选`;
+      renderResults();
+      return;
+    }
+
+    // Tier 1: Call native main-process searchSessions WITH real sinceMs pushdown
+    const ls = getLocalSessionsBridge();
+    isSearching = true;
+    statusText = `正在扫描${rangeLabel}内的 ${inScopeSessions.length} 个会话…`;
+    statusMeta = scopeLabel;
+    updateStatusBar();
+
+    const searchOpts = {
+      limit: scope === "user-only" ? 150 : Math.max(MAX_RESULTS * 2, 80),
+      maxSessions: 200,
+      includeArchived,
+    };
+    if (sinceMs !== undefined) searchOpts.sinceMs = sinceMs;
+
+    let workerHits = [];
+    if (ls?.searchSessions) {
+      try {
+        const raw = await ls.searchSessions(trimmed, searchOpts);
+        if (Array.isArray(raw)) workerHits = raw;
+      } catch {
+        workerHits = [];
+      }
+    }
+    if (seq !== searchSeq) return;
+
+    // Filter worker hits strictly by active time window & archive toggle
+    const filteredWorkerHits = [];
+    const seenWorkerIds = new Set();
+    for (const h of workerHits) {
+      if (!h || !h.sessionId || seenWorkerIds.has(h.sessionId)) continue;
+      seenWorkerIds.add(h.sessionId);
+      const meta = sessionsById.get(h.sessionId) || {
+        sessionId: h.sessionId,
+        title: "未命名会话",
+        cwd: "",
+        branch: "",
+        project: "",
+        projectColor: "#94A3B8",
+        lastActivityAt: parseEpochMs(h.lastActivityAt),
+        isArchived: false,
+      };
+      const ts = meta.lastActivityAt || parseEpochMs(h.lastActivityAt);
+      if (!includeArchived && meta.isArchived) continue;
+      if (sinceMs !== undefined && ts && ts < sinceMs) continue;
+      filteredWorkerHits.push({
+        ...meta,
+        lastActivityAt: ts,
+        snippet: h.snippet || "",
+      });
+    }
+
+    // Mode: ALL MESSAGES (user + assistant)
+    if (scope === "all") {
+      const merged = new Map();
+      for (const s of titleMatches) {
+        merged.set(s.sessionId, { ...s, matchKind: "title", snippet: "", userHits: [] });
+      }
+      for (const h of filteredWorkerHits) {
+        const existing = merged.get(h.sessionId);
+        if (existing) {
+          existing.snippet = h.snippet;
+          existing.matchKind = "both";
+        } else {
+          merged.set(h.sessionId, { ...h, matchKind: "content", userHits: [] });
+        }
+      }
+      const list = [...merged.values()]
+        .sort((a, b) => {
+          const scoreA = a.matchKind === "both" ? 2 : (a.matchKind === "title" ? 1 : 0);
+          const scoreB = b.matchKind === "both" ? 2 : (b.matchKind === "title" ? 1 : 0);
+          if (scoreA !== scoreB) return scoreB - scoreA;
+          return (b.lastActivityAt || 0) - (a.lastActivityAt || 0);
+        })
+        .slice(0, MAX_RESULTS);
+
+      isSearching = false;
+      selectedIdx = 0;
+      currentResults = list;
+      const elapsed = Math.round(performance.now() - t0);
+      statusText = `共命中 ${list.length} 个会话（${rangeLabel} · 全部消息）`;
+      statusMeta = `${elapsed}ms · 后端 sinceMs`;
+      lastSearchStats = {
+        query: trimmed,
+        scope,
+        timeRange,
+        includeArchived,
+        sinceMs: sinceMs ?? null,
+        workerCandidates: filteredWorkerHits.length,
+        refinedCount: 0,
+        cacheHits: 0,
+        resultCount: list.length,
+        elapsedMs: elapsed,
+      };
+      renderResults();
+      return;
+    }
+
+    // Tier 2: USER-ONLY streaming refinement (4-way concurrent IPC + LRU cache)
+    const candidateMap = new Map();
+    for (const h of filteredWorkerHits) candidateMap.set(h.sessionId, h);
+    for (const s of titleMatches) {
+      if (!candidateMap.has(s.sessionId)) candidateMap.set(s.sessionId, s);
+    }
+    const candidates = [...candidateMap.values()].sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0));
+
+    if (!candidates.length) {
+      isSearching = false;
+      selectedIdx = 0;
+      currentResults = [];
+      const elapsed = Math.round(performance.now() - t0);
+      statusText = `${rangeLabel}未命中包含「${trimmed}」的用户消息`;
+      statusMeta = `${elapsed}ms`;
+      lastSearchStats = {
+        query: trimmed,
+        scope,
+        timeRange,
+        includeArchived,
+        sinceMs: sinceMs ?? null,
+        workerCandidates: 0,
+        refinedCount: 0,
+        cacheHits: 0,
+        resultCount: 0,
+        elapsedMs: elapsed,
+      };
+      renderResults();
+      return;
+    }
+
+    const totalCandidates = candidates.length;
+    const confirmed = [];
+    let refinedCount = 0;
+    let cacheHits = 0;
+    let cursor = 0;
+    const CONCURRENCY = 4;
+
+    const flushProgress = (done = false) => {
+      if (seq !== searchSeq) return;
+      confirmed.sort((a, b) => {
+        const tsA = a.userHits[0]?.ts || a.lastActivityAt || 0;
+        const tsB = b.userHits[0]?.ts || b.lastActivityAt || 0;
+        return tsB - tsA;
+      });
+      currentResults = confirmed.slice(0, MAX_RESULTS);
+      const elapsed = Math.round(performance.now() - t0);
+      if (done) {
+        isSearching = false;
+        const totalMsgHits = confirmed.reduce((acc, it) => acc + it.userHits.length, 0);
+        statusText = `命中 ${confirmed.length} 个会话 / ${totalMsgHits} 条用户消息（已过滤 ${totalCandidates - confirmed.length} 个仅 AI 回复命中）`;
+        statusMeta = `${elapsed}ms · 缓存 ${cacheHits}/${totalCandidates}`;
+        lastSearchStats = {
+          query: trimmed,
+          scope,
+          timeRange,
+          includeArchived,
+          sinceMs: sinceMs ?? null,
+          workerCandidates: totalCandidates,
+          refinedCount,
+          cacheHits,
+          resultCount: currentResults.length,
+          elapsedMs: elapsed,
+        };
+        renderResults();
+      } else {
+        statusText = `正在精筛用户消息 ${refinedCount}/${totalCandidates} · 已命中 ${confirmed.length} 个会话…`;
+        statusMeta = `已过滤 AI 回复与工具噪音`;
+        scheduleRenderList();
+      }
+    };
+
+    const runWorker = async () => {
+      while (cursor < totalCandidates) {
+        if (seq !== searchSeq) return;
+        const cand = candidates[cursor++];
+        const { prompts, fromCache } = await loadUserPromptsForSession(cand.sessionId, cand.lastActivityAt);
+        if (seq !== searchSeq) return;
+        refinedCount += 1;
+        if (fromCache) cacheHits += 1;
+
+        const matchedPrompts = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+        if (matchedPrompts.length > 0) {
+          confirmed.push({
+            ...cand,
+            matchKind: "user",
+            snippet: "",
+            userHits: matchedPrompts,
+          });
+        }
+        flushProgress(false);
+      }
+    };
+
+    const workers = [];
+    for (let i = 0; i < Math.min(CONCURRENCY, totalCandidates); i++) {
+      workers.push(runWorker());
+    }
+    await Promise.all(workers);
+    if (seq !== searchSeq) return;
+    flushProgress(true);
+  }
+
+  // ---- Open / Close modal ----
+  function openModal(initialQuery = null) {
+    if (!REMEMBER_FILTERS) {
+      scope = DEFAULT_SCOPE;
+      timeRange = DEFAULT_TIME_RANGE;
+      includeArchived = DEFAULT_INCLUDE_ARCHIVED;
+    }
+    isOpen = true;
+    rootEl.setAttribute("data-theme", detectDarkMode() ? "dark" : "light");
+    rootEl.hidden = false;
+    expandedSessions.clear();
+    syncFilterControls();
+
+    if (typeof initialQuery === "string") {
+      query = initialQuery;
+      inputEl.value = initialQuery;
+    }
+    clearBtn.hidden = !inputEl.value;
+    selectedIdx = 0;
+
+    requestAnimationFrame(() => {
+      inputEl.focus();
+      inputEl.select();
+    });
+    triggerSearch(true);
+  }
+
+  function closeModal() {
+    if (!isOpen) return;
+    isOpen = false;
+    rootEl.hidden = true;
+    searchSeq += 1;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    isSearching = false;
+    updateSidebarEntry();
+  }
+
+  function toggleModal() {
+    if (isOpen) closeModal();
+    else openModal();
+  }
+
+  // ---- Input event handlers (IME-safe) ----
+  inputEl.addEventListener("compositionstart", () => { isComposing = true; });
+  inputEl.addEventListener("compositionend", () => {
+    isComposing = false;
+    query = inputEl.value;
+    clearBtn.hidden = !query;
+    triggerSearch(false);
+  });
+  inputEl.addEventListener("input", () => {
+    query = inputEl.value;
+    clearBtn.hidden = !query;
+    if (!isComposing) triggerSearch(false);
+  });
+
+  // ---- Sidebar entry button ----
+  let entryEl = null;
+  let lastEntrySig = "";
+
+  function updateSidebarEntry() {
+    if (!SHOW_SIDEBAR_ENTRY) {
+      if (entryEl) {
+        entryEl.remove();
+        entryEl = null;
+      }
+      return;
+    }
+    const navScroll = document.querySelector(".dframe-nav-scroll");
+    const host = navScroll?.parentElement ?? sidebar.sections()[0]?.parentElement ?? null;
+    if (!host) return;
+
+    if (!entryEl || !entryEl.isConnected) {
+      entryEl = document.createElement("button");
+      entryEl.type = "button";
+      entryEl.setAttribute("data-ss-entry", "");
+      entryEl.addEventListener("click", () => toggleModal());
+      if (navScroll && navScroll.parentElement === host) {
+        host.insertBefore(entryEl, navScroll);
+      } else {
+        host.prepend(entryEl);
+      }
+    }
+
+    const scopeShort = SCOPES.find((s) => s.id === scope)?.short || "";
+    const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || "";
+    const sig = `${isOpen ? 1 : 0}:${scopeShort}:${rangeLabel}:${ENTRY_SHORTCUT_LABEL}`;
+    if (sig === lastEntrySig && entryEl.childNodes.length > 0) return;
+    lastEntrySig = sig;
+
+    entryEl.setAttribute("data-open", isOpen ? "1" : "0");
+    entryEl.title = `增强搜索（当前：${scopeShort} · ${rangeLabel}）`;
+    entryEl.innerHTML = `<span class="ss-e-ico">${ICONS.searchSm}</span>`
+      + `<span class="ss-e-title">增强搜索</span>`
+      + `<span class="ss-e-badge">${escapeHtml(rangeLabel)}</span>`
+      + (ENTRY_SHORTCUT_LABEL ? `<span class="ss-e-kbd">${escapeHtml(ENTRY_SHORTCUT_LABEL)}</span>` : "");
+  }
+
+  // ---- Global keyboard shortcuts ----
+  let lastSoloTapAt = 0;
+  let soloDownCode = null;
+  let soloCanceled = false;
+
+  function onKeyDown(e) {
+    if (e.isComposing || isComposing) return;
+
+    // 1. Inside open modal: full keyboard navigation
+    if (isOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModal();
+        return;
+      }
+      if (e.key === "ArrowDown" || (e.ctrlKey && e.code === "KeyN")) {
+        if (currentResults.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectedIdx = (selectedIdx + 1) % currentResults.length;
+          renderResults();
+        }
+        return;
+      }
+      if (e.key === "ArrowUp" || (e.ctrlKey && e.code === "KeyP")) {
+        if (currentResults.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectedIdx = (selectedIdx - 1 + currentResults.length) % currentResults.length;
+          renderResults();
+        }
+        return;
+      }
+      if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const curIdx = SCOPES.findIndex((s) => s.id === scope);
+        const nextIdx = (curIdx + (e.shiftKey ? SCOPES.length - 1 : 1)) % SCOPES.length;
+        setScope(SCOPES[nextIdx].id);
+        return;
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[1-6]$/.test(e.code)) {
+        const idx = Number(e.code.slice(5)) - 1;
+        if (TIME_RANGES[idx]) {
+          e.preventDefault();
+          e.stopPropagation();
+          setTimeRange(TIME_RANGES[idx].id);
+          return;
+        }
+      }
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (query.trim().startsWith(">")) {
+          openNativeCommandPalette();
+          return;
+        }
+        const item = currentResults[selectedIdx];
+        if (item) openResult(item, item.userHits?.[0] || null);
+        return;
+      }
+      if (e.metaKey && e.shiftKey && e.code === "KeyK") {
+        e.preventDefault();
+        e.stopPropagation();
+        openNativeCommandPalette();
+        return;
+      }
+    }
+
+    // 2. Native ⌘K takeover (and ⇧⌘K passthrough)
+    if (OVERRIDE_CMD_K && !bypassCmdKOnce && e.metaKey && !e.ctrlKey && !e.altKey && e.code === "KeyK") {
+      if (e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        openNativeCommandPalette();
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      toggleModal();
+      return;
+    }
+
+    // 3. Dedicated custom shortcut
+    if (!PARSED_SHORTCUT) return;
+    if (PARSED_SHORTCUT.kind === "combo") {
+      if (
+        e.code === PARSED_SHORTCUT.code
+        && e.metaKey === PARSED_SHORTCUT.meta
+        && e.ctrlKey === PARSED_SHORTCUT.ctrl
+        && e.altKey === PARSED_SHORTCUT.alt
+        && e.shiftKey === PARSED_SHORTCUT.shift
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleModal();
+      }
+    } else if (e.code === PARSED_SHORTCUT.code && !e.repeat) {
+      soloDownCode = e.code;
+      soloCanceled = false;
+    } else if (soloDownCode) {
+      soloCanceled = true;
+    }
+  }
+
+  function onKeyUp(e) {
+    if (!PARSED_SHORTCUT || PARSED_SHORTCUT.kind === "combo") return;
+    if (e.code === soloDownCode && !soloCanceled) {
+      const now = Date.now();
+      if (PARSED_SHORTCUT.kind === "solo-mod") {
+        toggleModal();
+      } else if (PARSED_SHORTCUT.kind === "double-mod") {
+        if (now - lastSoloTapAt < 380) {
+          lastSoloTapAt = 0;
+          toggleModal();
+        } else {
+          lastSoloTapAt = now;
+        }
+      }
+    }
+    if (e.code === soloDownCode) {
+      soloDownCode = null;
+      soloCanceled = false;
+    }
+  }
+
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", onKeyUp, true);
+
+  // ---- Diagnostics hook for DevTools & automated verification ----
+  window.__cdmSmartSearchDebug = {
+    open: (q = "") => openModal(q),
+    close: () => closeModal(),
+    setScope: (s) => setScope(s),
+    setTimeRange: (r) => setTimeRange(r),
+    async runProbe(q, opts = {}) {
+      if (opts.scope && SCOPES.some((s) => s.id === opts.scope)) scope = opts.scope;
+      if (opts.timeRange && TIME_RANGES.some((r) => r.id === opts.timeRange)) timeRange = opts.timeRange;
+      if (typeof opts.includeArchived === "boolean") includeArchived = opts.includeArchived;
+      query = q;
+      inputEl.value = q;
+      await executeSearch(String(q || "").trim(), false);
+      return {
+        stats: { ...lastSearchStats },
+        topResults: currentResults.slice(0, 5).map((r) => ({
+          sessionId: r.sessionId,
+          title: r.title,
+          project: r.project,
+          matchKind: r.matchKind,
+          lastActivityAt: r.lastActivityAt,
+          userHitCount: r.userHits?.length || 0,
+          firstUserHit: r.userHits?.[0]?.text?.slice(0, 80) || "",
+          snippet: r.snippet?.slice(0, 80) || "",
+        })),
+      };
+    },
+    state: () => ({
+      isOpen,
+      scope,
+      timeRange,
+      includeArchived,
+      overrideCmdK: OVERRIDE_CMD_K,
+      hasSidebarEntry: Boolean(entryEl && entryEl.isConnected),
+      cachedSessions: promptCache.size,
+      indexedSessions: sessionsList.length,
+      lastSearchStats: { ...lastSearchStats },
+    }),
+  };
+
+  syncFilterControls();
+  updateSidebarEntry();
+  api.watch(updateSidebarEntry);
+
+  api.onCleanup(() => {
+    closeModal();
+    clearHighlight();
+    if (activeLocateCancel) activeLocateCancel();
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("keyup", onKeyUp, true);
+    if (entryEl) entryEl.remove();
+    rootEl.remove();
+    promptCache.clear();
+    if (window.__cdmSmartSearchDebug) delete window.__cdmSmartSearchDebug;
+  });
+}
