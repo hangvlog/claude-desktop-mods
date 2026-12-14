@@ -600,6 +600,179 @@ function activate(api) {
         animation: ssg-bg-dot 1.8s ease-in-out infinite;
       }
     }
+    [data-ssg-pill][data-ssg-pop-open="1"],
+    [data-ssg-next-btn][data-ssg-pop-open="1"] {
+      background: color-mix(in srgb, var(--pill-color) 28%, transparent);
+      border-color: color-mix(in srgb, var(--pill-color) 62%, transparent);
+    }
+
+    /* Hover popover for summary bar pills & Next button */
+    @keyframes ssg-pop-in {
+      from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    [data-ssg-popover] {
+      position: fixed; z-index: 2147483645;
+      width: min(344px, calc(100vw - 24px));
+      display: flex; flex-direction: column;
+      border-radius: 12px; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
+      color: var(--ssg-pop-fg, #F2F0E9);
+      background: var(--ssg-pop-bg, rgba(30, 30, 28, 0.96));
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid color-mix(in srgb, var(--pop-color, #38BDF8) 32%, var(--ssg-pop-border, rgba(255, 255, 255, 0.12)));
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      animation: ssg-pop-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    [data-ssg-popover][data-theme="light"] {
+      --ssg-pop-fg: #1E1D1A;
+      --ssg-pop-bg: rgba(250, 249, 246, 0.97);
+      --ssg-pop-border: rgba(30, 29, 26, 0.12);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+    }
+    .ssg-pop-head {
+      display: flex; align-items: center; gap: 7px;
+      padding: 9px 11px 8px;
+      border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+      background: color-mix(in srgb, var(--pop-color, #38BDF8) 9%, transparent);
+    }
+    .ssg-pop-head-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      background: var(--pop-color, #38BDF8);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--pop-color, #38BDF8) 75%, transparent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ssg-popover][data-mode="running"] .ssg-pop-head-dot,
+      [data-ssg-popover][data-mode="background"] .ssg-pop-head-dot {
+        animation: ssg-bg-dot 1.8s ease-in-out infinite;
+      }
+    }
+    .ssg-pop-head-title {
+      font-size: 12px; font-weight: 600; letter-spacing: -0.01em;
+      color: color-mix(in oklab, var(--pop-color, #38BDF8) 72%, currentColor);
+    }
+    .ssg-pop-head-meta {
+      margin-left: auto;
+      font-size: 10.5px; opacity: 0.66;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ssg-pop-list {
+      display: flex; flex-direction: column; gap: 2px;
+      padding: 6px;
+      max-height: min(340px, calc(100vh - 150px));
+      overflow-y: auto; overscroll-behavior: contain;
+    }
+    .ssg-pop-item {
+      all: unset; box-sizing: border-box; cursor: pointer;
+      display: flex; align-items: flex-start; gap: 8px;
+      width: 100%; padding: 7px 8px; border-radius: 8px;
+      text-align: left; color: inherit;
+      border: 1px solid transparent;
+      transition: background-color 110ms ease, border-color 110ms ease;
+    }
+    .ssg-pop-item:hover {
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 14%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #38BDF8) 32%, transparent);
+    }
+    .ssg-pop-item[data-selected="1"] {
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 11%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #38BDF8) 28%, transparent);
+    }
+    .ssg-pop-item-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      margin-top: 5px;
+      background: var(--item-color, #38BDF8);
+      box-shadow: 0 0 6px color-mix(in srgb, var(--item-color, #38BDF8) 55%, transparent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .ssg-pop-item[data-state="running"] .ssg-pop-item-dot,
+      .ssg-pop-item[data-state="background"] .ssg-pop-item-dot {
+        animation: ssg-bg-dot 1.8s ease-in-out infinite;
+      }
+    }
+    .ssg-pop-item-body {
+      flex: 1; min-width: 0;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .ssg-pop-item-top {
+      display: flex; align-items: center; gap: 6px; min-width: 0;
+    }
+    .ssg-pop-item-title {
+      flex: 1; min-width: 0;
+      font-size: 12.5px; line-height: 1.3; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ssg-pop-item[data-selected="1"] .ssg-pop-item-title { font-weight: 600; }
+    .ssg-pop-item-time {
+      flex-shrink: 0;
+      font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 5px; border-radius: 5px;
+      color: color-mix(in oklab, var(--item-color, #38BDF8) 80%, currentColor);
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 15%, transparent);
+      border: 1px solid color-mix(in srgb, var(--item-color, #38BDF8) 24%, transparent);
+    }
+    .ssg-pop-item-time[data-stale="1"] {
+      color: #F59E0B;
+      background: color-mix(in srgb, #F59E0B 20%, transparent);
+      border-color: color-mix(in srgb, #F59E0B 50%, transparent);
+    }
+    .ssg-pop-item-meta {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0;
+    }
+    .ssg-pop-proj {
+      display: inline-flex; align-items: center; gap: 4px;
+      max-width: 170px;
+      padding: 1.5px 6px; border-radius: 5px;
+      font-size: 10.5px; line-height: 1.35; font-weight: 500;
+      color: color-mix(in oklab, var(--proj-color, #94A3B8) 86%, currentColor);
+      background: color-mix(in srgb, var(--proj-color, #94A3B8) 16%, transparent);
+      border: 1px solid color-mix(in srgb, var(--proj-color, #94A3B8) 32%, transparent);
+    }
+    .ssg-pop-proj-dot {
+      width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
+      background: var(--proj-color, #94A3B8);
+    }
+    .ssg-pop-proj-txt {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .ssg-pop-tag {
+      display: inline-flex; align-items: center;
+      max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      padding: 1.5px 5.5px; border-radius: 5px;
+      font-size: 10px; line-height: 1.35; font-weight: 500;
+      opacity: 0.78;
+      background: color-mix(in srgb, currentColor 8%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+    }
+    .ssg-pop-tag-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9.5px;
+    }
+    .ssg-pop-tag-state {
+      opacity: 1;
+      color: color-mix(in oklab, var(--item-color, #38BDF8) 84%, currentColor);
+      background: color-mix(in srgb, var(--item-color, #38BDF8) 14%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #38BDF8) 30%, transparent);
+    }
+    .ssg-pop-tag-next {
+      opacity: 1; font-weight: 600;
+      color: color-mix(in oklab, var(--item-color, #F59E0B) 88%, currentColor);
+      background: color-mix(in srgb, var(--item-color, #F59E0B) 22%, transparent);
+      border-color: color-mix(in srgb, var(--item-color, #F59E0B) 46%, transparent);
+    }
+    .ssg-pop-empty {
+      padding: 16px 10px; text-align: center;
+      font-size: 11.5px; opacity: 0.6;
+    }
+    .ssg-pop-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 11px 7px;
+      font-size: 10px; opacity: 0.58;
+      border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+    }
 
     [data-ssg-sparks] {
       position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit; pointer-events: none;
@@ -1130,14 +1303,217 @@ function activate(api) {
   const TRIAGE_CYCLE_WINDOW_MS = 6000;
   let summaryEl = null;
 
+  const PROJECT_FALLBACK_PALETTE = [
+    "#38BDF8", "#A855F7", "#F59E0B", "#10B981", "#F43F5E",
+    "#6366F1", "#14B8A6", "#EC4899", "#84CC16", "#FB923C",
+  ];
+
+  function hashProjectColor(name) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+    return PROJECT_FALLBACK_PALETTE[Math.abs(h) % PROJECT_FALLBACK_PALETTE.length];
+  }
+
+  function sectionAccent(section, projectName) {
+    if (section) {
+      const inline = section.style?.getPropertyValue("--ct-accent")?.trim();
+      if (inline) return inline;
+      const computed = getComputedStyle(section).getPropertyValue("--ct-accent").trim();
+      if (computed) return computed;
+    }
+    return projectName ? hashProjectColor(projectName) : "#94A3B8";
+  }
+
+  function detectDarkMode() {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const m = bg && bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    if (m) {
+      const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+      return lum < 0.5;
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+
+  function isRowSelected(row) {
+    const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
+    const ds = target.getAttribute("data-selected");
+    if (ds === "focused") return true;
+    if (ds !== null && ds !== "false" && ds !== "open") return true;
+    if (row.getAttribute("aria-selected") === "true") return true;
+    return Boolean(row.querySelector('[data-selected="focused"], [data-selected="true"], [aria-current="page"], [aria-selected="true"]'));
+  }
+
   function cleanRowTitle(row) {
-    const raw = row.querySelector("[data-row-main-button]")?.textContent?.trim() || "";
-    return raw.replace(/\s*(Running|Awaiting input|Unread response|Waiting)\b.*$/i, "").replace(/[-]/g, "").trim();
+    const btn = row.querySelector("[data-row-main-button]");
+    if (!btn) return "";
+    let text = "";
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        text += node.nodeValue || "";
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (node.hasAttribute("data-ssg-timer") || node.hasAttribute("data-ssg-cur") || node.hasAttribute("data-cdm-timer")) return;
+      const cls = typeof node.className === "string" ? node.className : "";
+      if (/\bsr-only\b/.test(cls)) return;
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(btn);
+    let cleaned = text
+      .replace(/\s*Forked from\b[\s\S]*$/i, "")
+      .replace(/\s*(Running|Awaiting input|Unread response|Waiting)\b.*$/i, "")
+      .replace(/[-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length >= 6 && cleaned.length % 2 === 0) {
+      const half = cleaned.slice(0, cleaned.length / 2);
+      if (half === cleaned.slice(cleaned.length / 2)) cleaned = half;
+    }
+    return cleaned;
   }
 
   function sessionIdFromRow(row) {
     const key = row.getAttribute("data-row-key") || "";
     return key.startsWith("code:") ? key.slice(5) : key;
+  }
+
+  // ---- React Fiber metadata (project path / git branch / worktree) ----
+  function fiberOf(el) {
+    if (!el) return null;
+    for (const key of Object.keys(el)) {
+      if (key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")) return el[key];
+    }
+    return null;
+  }
+
+  function matchesSessionObj(obj, sid) {
+    if (!obj || typeof obj !== "object") return false;
+    const id = obj.sessionId ?? obj.id ?? obj.rowKey ?? obj.key;
+    if (id === undefined || id === null) return true;
+    const s = String(id);
+    return !sid || s === sid || s === `code:${sid}` || s.endsWith(`:${sid}`);
+  }
+
+  function parsePathProject(rawPath) {
+    if (typeof rawPath !== "string") return { project: "", worktree: "" };
+    const normalized = rawPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!normalized || normalized.length < 2) return { project: "", worktree: "" };
+    const wtMatch = normalized.match(/^(.*)\/\.claude\/worktrees\/([^/]+)$/);
+    if (wtMatch) {
+      const base = wtMatch[1].split("/").filter(Boolean).pop() || "";
+      return { project: base, worktree: wtMatch[2] };
+    }
+    const base = normalized.split("/").filter(Boolean).pop() || "";
+    return { project: base, worktree: "" };
+  }
+
+  function extractProjectFields(obj, sid) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const pathVal = obj.cwd ?? obj.workingDirectory ?? obj.projectPath ?? obj.repoPath ?? obj.rootPath ?? obj.folderPath ?? obj.directory;
+    const nameVal = obj.projectName ?? obj.repoName ?? obj.folderName ?? obj.workspaceName;
+    const branchVal = obj.gitBranch ?? obj.branch ?? obj.branchName;
+    const wtVal = obj.worktreeName ?? (typeof obj.worktree === "string" ? obj.worktree : "");
+    if (!pathVal && !nameVal && !branchVal && !wtVal) return null;
+    if (!matchesSessionObj(obj, sid)) return null;
+    const parsed = parsePathProject(typeof pathVal === "string" ? pathVal : "");
+    const project = (typeof nameVal === "string" && nameVal.trim()) || parsed.project || "";
+    const worktree = (typeof wtVal === "string" && wtVal.trim()) || parsed.worktree || "";
+    const branch = typeof branchVal === "string" ? branchVal.trim() : "";
+    if (!project && !branch && !worktree) return null;
+    return { project, branch, worktree };
+  }
+
+  function readRowProjectMeta(row) {
+    const sid = sessionIdFromRow(row);
+    const startNodes = [row, row.querySelector?.("[data-row]"), row.querySelector?.("[data-row-main-button]")];
+    const visited = new Set();
+    let best = { project: "", branch: "", worktree: "" };
+    const merge = (cand) => {
+      if (!cand) return;
+      if (!best.project && cand.project) best.project = cand.project;
+      if (!best.branch && cand.branch) best.branch = cand.branch;
+      if (!best.worktree && cand.worktree) best.worktree = cand.worktree;
+    };
+    const scan = (container) => {
+      if (!container || typeof container !== "object") return;
+      merge(extractProjectFields(container, sid));
+      for (const k of ["session", "item", "row", "entry", "data", "source", "model", "node", "_originalSession"]) {
+        const child = container[k];
+        if (!child || typeof child !== "object") continue;
+        merge(extractProjectFields(child, sid));
+        if (child.data && typeof child.data === "object") merge(extractProjectFields(child.data, sid));
+        if (child.session && typeof child.session === "object") merge(extractProjectFields(child.session, sid));
+      }
+    };
+    for (const node of startNodes) {
+      let fiber = fiberOf(node);
+      for (let depth = 0; fiber && depth < 24; depth++, fiber = fiber.return) {
+        if (visited.has(fiber)) break;
+        visited.add(fiber);
+        scan(fiber.memoizedProps);
+        if (best.project && best.branch) return best;
+        let hook = fiber.memoizedState;
+        for (let h = 0; hook && h < 16; h++, hook = hook.next) {
+          const val = hook.memoizedState;
+          if (!val || typeof val !== "object") continue;
+          scan(val);
+          if (best.project && best.branch) return best;
+        }
+      }
+    }
+    return best;
+  }
+
+  function resolveRowLocation(row) {
+    const section = row.closest("[data-group-section]");
+    const sectionLabel = section ? sidebar.label(section) : "";
+    const isCustomGroup = section ? sidebar.isCustomGroup(section) : false;
+    const isScheduled = !section && Boolean(row.closest('[data-select-domain="scheduled"]'));
+    const fiberMeta = readRowProjectMeta(row);
+
+    let project = "";
+    let group = "";
+    if (isCustomGroup) {
+      group = sectionLabel;
+      project = fiberMeta.project || sectionLabel || "未分组";
+      if (group && project.toLowerCase() === group.toLowerCase()) group = "";
+    } else if (sectionLabel) {
+      project = sectionLabel;
+    } else if (isScheduled) {
+      project = "定时任务";
+    } else {
+      project = fiberMeta.project || "未分组";
+    }
+
+    let projectSection = section;
+    if (isCustomGroup && fiberMeta.project) {
+      const targetLower = fiberMeta.project.toLowerCase();
+      const matched = sidebar.sections().find((s) => !sidebar.isCustomGroup(s) && sidebar.label(s).toLowerCase() === targetLower);
+      if (matched) projectSection = matched;
+    }
+
+    const projectColor = sectionAccent(projectSection, project);
+    return {
+      project,
+      group,
+      projectColor,
+      branch: fiberMeta.branch,
+      worktree: fiberMeta.worktree,
+    };
+  }
+
+  function formatRowElapsed(rowKey, state, now) {
+    if (!SHOW_ELAPSED || !TIMED_STATES.has(state) || !rowKey) return { text: "", stale: false };
+    const rec = stateSince.get(rowKey);
+    if (!rec || rec.state !== state) return { text: "", stale: false };
+    const elapsedMs = now - rec.since;
+    let text = formatDuration(elapsedMs);
+    let stale = false;
+    if (STALE_MINUTES > 0 && (state === "running" || state === "background") && elapsedMs >= STALE_MINUTES * 60_000) {
+      stale = true;
+      if (text) text += "!";
+    }
+    return { text, stale };
   }
 
   function revealRow(row, state, shouldLocate = true) {
@@ -1175,7 +1551,7 @@ function activate(api) {
         setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
       }
       const mainBtn = row.querySelector("[data-row-main-button]");
-      if (mainBtn && !target.hasAttribute("data-selected")) mainBtn.click();
+      if (mainBtn && !isRowSelected(row)) mainBtn.click();
       if (shouldLocate) scheduleLocateAndHighlight(sid, state, prevSnap);
     });
   }
@@ -1185,10 +1561,8 @@ function activate(api) {
     if (!matches.length) return;
     let idx = (jumpCursor.get(stateKey) ?? -1) + 1;
     if (idx >= matches.length) idx = 0;
-    if (matches.length > 1) {
-      const candidate = matches[idx];
-      const target = candidate.matches("[data-row]") ? candidate : (candidate.querySelector(":scope > [data-row]") ?? candidate);
-      if (target.hasAttribute("data-selected")) idx = (idx + 1) % matches.length;
+    if (matches.length > 1 && isRowSelected(matches[idx])) {
+      idx = (idx + 1) % matches.length;
     }
     jumpCursor.set(stateKey, idx);
     const chosen = matches[idx];
@@ -1209,6 +1583,32 @@ function activate(api) {
       if (st in byState) byState[st].push({ row, state: st, key: row.getAttribute("data-row-key") || "" });
     }
     return [...byState.failed, ...byState.waiting, ...byState.unread, ...byState.running, ...byState.background];
+  }
+
+  function previewNextTriageKey(queue, currentSelectedKey, now) {
+    if (!queue.length) return null;
+    if (queue.length === 1) return queue[0].key;
+    const visited = now - lastTriageAt > TRIAGE_CYCLE_WINDOW_MS ? new Set() : new Set(triageCycleVisited);
+    if (currentSelectedKey) visited.add(currentSelectedKey);
+    const currentItem = currentSelectedKey ? queue.find((it) => it.key === currentSelectedKey) : null;
+    const currentRank = currentItem ? TRIAGE_ORDER.indexOf(currentItem.state) : 99;
+    const higher = queue.find((it) =>
+      it.key !== currentSelectedKey && !visited.has(it.key) && TRIAGE_ORDER.indexOf(it.state) < currentRank
+    );
+    if (higher) return higher.key;
+    const best = queue.find((it) => it.key !== currentSelectedKey && !visited.has(it.key));
+    if (best) {
+      if (currentItem && currentItem.state === best.state) {
+        const curIdx = queue.findIndex((it) => it.key === currentSelectedKey);
+        for (let offset = 1; offset < queue.length; offset++) {
+          const idx = (curIdx + offset) % queue.length;
+          if (queue[idx].state === best.state && !visited.has(queue[idx].key)) return queue[idx].key;
+        }
+      }
+      return best.key;
+    }
+    const fresh = queue.find((it) => it.key !== currentSelectedKey);
+    return (fresh || queue[0]).key;
   }
 
   function pickNextTriageItem(queue, currentSelectedKey, now) {
@@ -1292,10 +1692,7 @@ function activate(api) {
     }
 
     const now = Date.now();
-    const currentSelectedItem = queue.find(({ row }) => {
-      const t = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
-      return t.hasAttribute("data-selected");
-    });
+    const currentSelectedItem = queue.find(({ row }) => isRowSelected(row));
     const currentSelectedKey = currentSelectedItem?.key || null;
 
     const pickIdx = pickNextTriageItem(queue, currentSelectedKey, now);
@@ -1330,6 +1727,360 @@ function activate(api) {
     };
   }
 
+  // ---- Summary Bar Hover Popover ----
+  const POPOVER_TITLES = {
+    next: "优先处理队列",
+    running: "正在运行",
+    background: "后台运行",
+    waiting: "等你确认 / 输入",
+    failed: "报错异常",
+    unread: "未读回复",
+  };
+  let popoverEl = null;
+  let popoverMode = null;
+  let popoverTriggerEl = null;
+  let popoverOpenTimer = null;
+  let popoverCloseTimer = null;
+  let popoverLastSig = "";
+
+  function clearPopoverTimers() {
+    clearTimeout(popoverOpenTimer);
+    clearTimeout(popoverCloseTimer);
+    popoverOpenTimer = null;
+    popoverCloseTimer = null;
+  }
+
+  function setTriggerOpenState(el, open) {
+    if (!el || !el.isConnected) return;
+    if (open) el.setAttribute("data-ssg-pop-open", "1");
+    else el.removeAttribute("data-ssg-pop-open");
+  }
+
+  function closePopover() {
+    clearPopoverTimers();
+    setTriggerOpenState(popoverTriggerEl, false);
+    popoverEl?.remove();
+    popoverEl = null;
+    popoverMode = null;
+    popoverTriggerEl = null;
+    popoverLastSig = "";
+  }
+
+  function collectPopoverItems(mode) {
+    const now = Date.now();
+    const rawItems = mode === "next"
+      ? buildTriageQueue()
+      : sidebar.rows()
+        .map((row) => ({ row, state: sidebar.rowState(row), key: row.getAttribute("data-row-key") || "" }))
+        .filter((it) => it.state === mode);
+
+    const currentSelectedKey = rawItems.find(({ row }) => isRowSelected(row))?.key || null;
+    const nextKey = mode === "next" ? previewNextTriageKey(rawItems, currentSelectedKey, now) : null;
+
+    return rawItems.map(({ row, state, key }) => {
+      const title = cleanRowTitle(row) || "未命名会话";
+      const loc = resolveRowLocation(row);
+      const elapsed = formatRowElapsed(key, state, now);
+      const selected = isRowSelected(row);
+      let bgNote = "";
+      if (state === "background") {
+        const bg = sidebar.rowBackground(row);
+        if (bg.tasks > 0) bgNote = `${bg.tasks} 后台任务`;
+        else if (bg.loops > 0) bgNote = `${bg.loops} 循环`;
+        else if (bg.wakesSoon) bgNote = "即将唤醒";
+      }
+      return {
+        row,
+        key,
+        state,
+        title,
+        project: loc.project,
+        group: loc.group,
+        projectColor: loc.projectColor,
+        branch: loc.branch,
+        worktree: loc.worktree,
+        elapsedText: elapsed.text,
+        elapsedStale: elapsed.stale,
+        bgNote,
+        selected,
+        isNext: Boolean(nextKey && key === nextKey),
+      };
+    });
+  }
+
+  function positionPopover() {
+    if (!popoverEl || !popoverEl.isConnected) return;
+    const anchor = (popoverTriggerEl && popoverTriggerEl.isConnected) ? popoverTriggerEl : summaryEl;
+    if (!anchor || !anchor.isConnected) {
+      closePopover();
+      return;
+    }
+    const aRect = anchor.getBoundingClientRect();
+    const sRect = summaryEl?.isConnected ? summaryEl.getBoundingClientRect() : aRect;
+    const popW = Math.min(344, window.innerWidth - 24);
+    const margin = 10;
+    const desiredLeft = Math.max(margin, Math.min(sRect.left, aRect.left));
+    const left = Math.max(margin, Math.min(desiredLeft, window.innerWidth - popW - margin));
+
+    popoverEl.style.left = `${Math.round(left)}px`;
+    const baseTop = Math.round(Math.max(aRect.bottom, sRect.bottom) + 6);
+    popoverEl.style.top = `${baseTop}px`;
+    const popRect = popoverEl.getBoundingClientRect();
+    if (popRect.bottom > window.innerHeight - margin) {
+      const aboveTop = Math.round(Math.min(aRect.top, sRect.top) - popRect.height - 6);
+      if (aboveTop >= margin) {
+        popoverEl.style.top = `${aboveTop}px`;
+      } else {
+        popoverEl.style.top = `${Math.max(margin, window.innerHeight - popRect.height - margin)}px`;
+      }
+    }
+  }
+
+  function renderPopoverContent(mode, force = false) {
+    if (!popoverEl || !popoverEl.isConnected) return;
+    const items = collectPopoverItems(mode);
+    if (!items.length) {
+      closePopover();
+      return;
+    }
+
+    const accent = mode === "next"
+      ? (colors[items[0].state] || colors.running)
+      : (colors[mode] || colors.running);
+    const theme = detectDarkMode() ? "dark" : "light";
+    const sig = `${mode}|${theme}|${accent}|` + items.map((it) =>
+      `${it.key}:${it.state}:${it.title}:${it.project}:${it.group}:${it.branch}:${it.elapsedText}:${it.elapsedStale ? 1 : 0}:${it.bgNote}:${it.selected ? 1 : 0}:${it.isNext ? 1 : 0}`
+    ).join(";");
+    if (!force && sig === popoverLastSig) return;
+    popoverLastSig = sig;
+
+    popoverEl.setAttribute("data-mode", mode);
+    popoverEl.setAttribute("data-theme", theme);
+    popoverEl.style.setProperty("--pop-color", accent);
+    popoverEl.setAttribute("aria-label", POPOVER_TITLES[mode] || mode);
+
+    const projectSet = new Set(items.map((it) => it.project).filter(Boolean));
+    const prevList = popoverEl.querySelector(".ssg-pop-list");
+    const scrollTop = prevList ? prevList.scrollTop : 0;
+
+    popoverEl.innerHTML = "";
+
+    const head = document.createElement("div");
+    head.className = "ssg-pop-head";
+    const headDot = document.createElement("span");
+    headDot.className = "ssg-pop-head-dot";
+    head.appendChild(headDot);
+    const headTitle = document.createElement("span");
+    headTitle.className = "ssg-pop-head-title";
+    headTitle.textContent = POPOVER_TITLES[mode] || mode;
+    head.appendChild(headTitle);
+    const headMeta = document.createElement("span");
+    headMeta.className = "ssg-pop-head-meta";
+    headMeta.textContent = projectSet.size > 1
+      ? `${items.length} 个会话 · ${projectSet.size} 个项目`
+      : `${items.length} 个会话`;
+    head.appendChild(headMeta);
+    popoverEl.appendChild(head);
+
+    const list = document.createElement("div");
+    list.className = "ssg-pop-list";
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ssg-pop-item";
+      btn.setAttribute("data-state", item.state);
+      btn.setAttribute("data-key", item.key);
+      if (item.selected) btn.setAttribute("data-selected", "1");
+      btn.style.setProperty("--item-color", colors[item.state] || colors.running);
+
+      const dot = document.createElement("span");
+      dot.className = "ssg-pop-item-dot";
+      btn.appendChild(dot);
+
+      const body = document.createElement("span");
+      body.className = "ssg-pop-item-body";
+
+      const top = document.createElement("span");
+      top.className = "ssg-pop-item-top";
+      const titleEl = document.createElement("span");
+      titleEl.className = "ssg-pop-item-title";
+      titleEl.textContent = item.title;
+      top.appendChild(titleEl);
+
+      if (item.elapsedText) {
+        const timeEl = document.createElement("span");
+        timeEl.className = "ssg-pop-item-time";
+        if (item.elapsedStale) timeEl.setAttribute("data-stale", "1");
+        timeEl.textContent = item.elapsedText;
+        top.appendChild(timeEl);
+      }
+      body.appendChild(top);
+
+      const meta = document.createElement("span");
+      meta.className = "ssg-pop-item-meta";
+
+      if (item.isNext) {
+        const nextTag = document.createElement("span");
+        nextTag.className = "ssg-pop-tag ssg-pop-tag-next";
+        nextTag.textContent = "下一条";
+        meta.appendChild(nextTag);
+      }
+
+      if (mode === "next") {
+        const stateTag = document.createElement("span");
+        stateTag.className = "ssg-pop-tag ssg-pop-tag-state";
+        stateTag.textContent = STATE_META[item.state]?.label || item.state;
+        meta.appendChild(stateTag);
+      }
+
+      const projEl = document.createElement("span");
+      projEl.className = "ssg-pop-proj";
+      projEl.style.setProperty("--proj-color", item.projectColor);
+      const projDot = document.createElement("span");
+      projDot.className = "ssg-pop-proj-dot";
+      projEl.appendChild(projDot);
+      const projTxt = document.createElement("span");
+      projTxt.className = "ssg-pop-proj-txt";
+      projTxt.textContent = item.project;
+      projEl.appendChild(projTxt);
+      meta.appendChild(projEl);
+
+      if (item.group) {
+        const grp = document.createElement("span");
+        grp.className = "ssg-pop-tag";
+        grp.textContent = `分组: ${item.group}`;
+        meta.appendChild(grp);
+      }
+
+      if (item.branch) {
+        const br = document.createElement("span");
+        br.className = "ssg-pop-tag ssg-pop-tag-mono";
+        br.textContent = `⎇ ${item.branch}`;
+        meta.appendChild(br);
+      } else if (item.worktree) {
+        const wt = document.createElement("span");
+        wt.className = "ssg-pop-tag ssg-pop-tag-mono";
+        wt.textContent = `wt:${item.worktree}`;
+        meta.appendChild(wt);
+      }
+
+      if (item.bgNote) {
+        const bgTag = document.createElement("span");
+        bgTag.className = "ssg-pop-tag";
+        bgTag.textContent = item.bgNote;
+        meta.appendChild(bgTag);
+      }
+
+      if (item.selected) {
+        const cur = document.createElement("span");
+        cur.className = "ssg-pop-tag";
+        cur.textContent = "当前";
+        meta.appendChild(cur);
+      }
+
+      body.appendChild(meta);
+      btn.appendChild(body);
+
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetRow = sidebar.rows().find((r) => r.getAttribute("data-row-key") === item.key) || item.row;
+        const targetState = targetRow ? sidebar.rowState(targetRow) : item.state;
+        const effState = targetState === "idle" ? item.state : targetState;
+        closePopover();
+        if (targetRow) {
+          const stMeta = STATE_META[effState] || { label: effState, hint: "" };
+          showToast({
+            color: colors[effState] || colors.running,
+            badge: `${stMeta.label} · ${item.project}`,
+            title: item.title,
+            hint: stMeta.hint,
+          });
+          revealRow(targetRow, effState, true);
+        }
+      });
+
+      list.appendChild(btn);
+    }
+    popoverEl.appendChild(list);
+
+    const foot = document.createElement("div");
+    foot.className = "ssg-pop-foot";
+    const footLeft = document.createElement("span");
+    footLeft.textContent = "点击条目直达对应会话";
+    foot.appendChild(footLeft);
+    const footRight = document.createElement("span");
+    footRight.textContent = mode === "next"
+      ? (ALL_SHORTCUTS_LABEL ? `快捷键 ${ALL_SHORTCUTS_LABEL}` : "按优先级循环切换")
+      : "点击胶囊依次切换";
+    foot.appendChild(footRight);
+    popoverEl.appendChild(foot);
+
+    if (scrollTop > 0) list.scrollTop = scrollTop;
+    positionPopover();
+  }
+
+  function openPopover(mode, triggerEl) {
+    clearPopoverTimers();
+    const items = collectPopoverItems(mode);
+    if (!items.length) {
+      closePopover();
+      return false;
+    }
+    if (popoverTriggerEl && popoverTriggerEl !== triggerEl) {
+      setTriggerOpenState(popoverTriggerEl, false);
+    }
+    popoverMode = mode;
+    popoverTriggerEl = triggerEl || null;
+    setTriggerOpenState(popoverTriggerEl, true);
+
+    if (!popoverEl || !popoverEl.isConnected) {
+      popoverEl = document.createElement("div");
+      popoverEl.setAttribute("data-ssg-popover", "");
+      popoverEl.setAttribute("role", "dialog");
+      popoverEl.addEventListener("mouseenter", () => {
+        clearTimeout(popoverCloseTimer);
+        popoverCloseTimer = null;
+      });
+      popoverEl.addEventListener("mouseleave", () => schedulePopoverClose());
+      document.body.appendChild(popoverEl);
+    }
+    renderPopoverContent(mode, true);
+    return true;
+  }
+
+  function schedulePopoverOpen(mode, triggerEl) {
+    clearTimeout(popoverCloseTimer);
+    popoverCloseTimer = null;
+    clearTimeout(popoverOpenTimer);
+    // Switch instantaneously when moving between adjacent pills while popover is already open.
+    const delay = popoverEl && popoverEl.isConnected ? 0 : 110;
+    if (delay === 0) {
+      openPopover(mode, triggerEl);
+    } else {
+      popoverOpenTimer = setTimeout(() => {
+        popoverOpenTimer = null;
+        openPopover(mode, triggerEl);
+      }, delay);
+    }
+  }
+
+  function schedulePopoverClose() {
+    clearTimeout(popoverOpenTimer);
+    popoverOpenTimer = null;
+    clearTimeout(popoverCloseTimer);
+    popoverCloseTimer = setTimeout(() => {
+      popoverCloseTimer = null;
+      closePopover();
+    }, 180);
+  }
+
+  function refreshPopover() {
+    if (!popoverEl || !popoverEl.isConnected || !popoverMode) return;
+    renderPopoverContent(popoverMode, false);
+  }
+
   function matchComboShortcut(event, spec) {
     if (!spec || spec.kind !== "combo") return 0;
     if (event.metaKey !== spec.meta || event.ctrlKey !== spec.ctrl || event.altKey !== spec.alt) return 0;
@@ -1345,11 +2096,20 @@ function activate(api) {
   let modTap = null;
   const lastModTapByCode = new Map();
 
-  function onPointerDown() {
+  function onPointerDown(event) {
     if (modTap) modTap.dirty = true;
+    if (popoverEl && popoverEl.isConnected) {
+      const target = event.target;
+      if (target instanceof Node && !popoverEl.contains(target) && !summaryEl?.contains(target)) {
+        closePopover();
+      }
+    }
   }
 
   function onKeyDown(event) {
+    if (event.key === "Escape" && popoverEl && popoverEl.isConnected) {
+      closePopover();
+    }
     if (!PARSED_SHORTCUTS.length) return;
 
     if (SOLO_OR_DOUBLE_MODS.length) {
@@ -1377,6 +2137,7 @@ function activate(api) {
       if (event.isComposing && !event.altKey) return;
       event.preventDefault();
       event.stopPropagation();
+      closePopover();
       triageStep(dir, spec.label);
       return;
     }
@@ -1397,6 +2158,7 @@ function activate(api) {
       const prev = lastModTapByCode.get(tap.code) || 0;
       if (now - prev <= 340) {
         lastModTapByCode.delete(tap.code);
+        closePopover();
         triageStep(1, dblSpec.label);
         return;
       }
@@ -1404,12 +2166,18 @@ function activate(api) {
     }
     const soloSpec = specs.find((s) => s.kind === "solo-mod");
     if (soloSpec) {
+      closePopover();
       triageStep(1, soloSpec.label);
     }
   }
 
   function onWindowBlur() {
     modTap = null;
+    closePopover();
+  }
+
+  function onWindowResize() {
+    if (popoverEl && popoverEl.isConnected) positionPopover();
   }
 
   window.addEventListener("keydown", onKeyDown, true);
@@ -1418,6 +2186,7 @@ function activate(api) {
   window.addEventListener("wheel", onUserManualScroll, { capture: true, passive: true });
   window.addEventListener("touchmove", onUserManualScroll, { capture: true, passive: true });
   window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("resize", onWindowResize);
 
   function summaryMountHost() {
     const navScroll = document.querySelector(".dframe-nav-scroll");
@@ -1426,8 +2195,14 @@ function activate(api) {
     return firstSection?.parentElement?.parentElement ?? firstSection?.parentElement ?? null;
   }
 
+  function bindPopoverTrigger(btn, mode) {
+    btn.addEventListener("mouseenter", () => schedulePopoverOpen(mode, btn));
+    btn.addEventListener("mouseleave", () => schedulePopoverClose());
+  }
+
   function updateSummaryBar(counts) {
     if (!SHOW_SUMMARY) {
+      closePopover();
       summaryEl?.remove();
       summaryEl = null;
       return;
@@ -1439,6 +2214,7 @@ function activate(api) {
       summaryEl.setAttribute("data-ssg-summary", "");
       summaryEl.setAttribute("role", "toolbar");
       summaryEl.setAttribute("aria-label", "Session status summary");
+      summaryEl.addEventListener("mouseleave", () => schedulePopoverClose());
       host.prepend(summaryEl);
     } else if (summaryEl.parentElement !== host) {
       host.prepend(summaryEl);
@@ -1446,6 +2222,7 @@ function activate(api) {
 
     const activeItems = SUMMARY_ORDER.filter((item) => (counts[item.key] || 0) > 0);
     if (!activeItems.length) {
+      closePopover();
       summaryEl.hidden = true;
       return;
     }
@@ -1464,9 +2241,16 @@ function activate(api) {
       nextBtn.type = "button";
       nextBtn.setAttribute("data-ssg-next-btn", "");
       nextBtn.style.setProperty("--next-color", colors[topPriority]);
-      nextBtn.title = `按优先级（报错→待输入→未读→运行中→后台）切到下一条${ALL_SHORTCUTS_LABEL ? ` (${ALL_SHORTCUTS_LABEL})` : ""}`;
+      nextBtn.setAttribute(
+        "aria-label",
+        `按优先级（报错→待输入→未读→运行中→后台）切到下一条${ALL_SHORTCUTS_LABEL ? ` (${ALL_SHORTCUTS_LABEL})` : ""}`
+      );
       nextBtn.textContent = NEXT_BTN_SHORTCUT_LABEL ? `⚡ 下一条 ${NEXT_BTN_SHORTCUT_LABEL}` : "⚡ 下一条";
-      nextBtn.addEventListener("click", () => triageStep(1));
+      nextBtn.addEventListener("click", () => {
+        closePopover();
+        triageStep(1);
+      });
+      bindPopoverTrigger(nextBtn, "next");
       summaryEl.appendChild(nextBtn);
     }
 
@@ -1475,12 +2259,28 @@ function activate(api) {
       btn.type = "button";
       btn.setAttribute("data-ssg-pill", item.key);
       btn.style.setProperty("--pill-color", colors[item.key]);
-      btn.title = `点击跳转到下一条「${item.label}」会话`;
+      btn.setAttribute("aria-label", `点击跳转到下一条「${item.label}」会话，悬停查看列表`);
       const dot = document.createElement("i");
       btn.appendChild(dot);
       btn.append(`${counts[item.key]} ${item.label}`);
-      btn.addEventListener("click", () => jumpToState(item.key));
+      btn.addEventListener("click", () => {
+        closePopover();
+        jumpToState(item.key);
+      });
+      bindPopoverTrigger(btn, item.key);
       summaryEl.appendChild(btn);
+    }
+
+    if (popoverEl && popoverEl.isConnected && popoverMode) {
+      const nextAnchor = popoverMode === "next"
+        ? summaryEl.querySelector("[data-ssg-next-btn]")
+        : summaryEl.querySelector(`[data-ssg-pill="${popoverMode}"]`);
+      if (nextAnchor) {
+        popoverTriggerEl = nextAnchor;
+        setTriggerOpenState(popoverTriggerEl, true);
+      } else {
+        closePopover();
+      }
     }
   }
 
@@ -1543,12 +2343,36 @@ function activate(api) {
     }
 
     updateSummaryBar(counts);
+    refreshPopover();
     flushSince();
   }
 
   // Diagnostic & verification helpers for DevTools Console / dev_loop.py
   window.__cdmTriageNext = () => triageStep(1);
   window.__cdmShortcuts = () => PARSED_SHORTCUTS.map((s) => ({ kind: s.kind, code: s.code, label: s.label }));
+  window.__cdmSummaryPopover = {
+    open(mode = "running") {
+      const trigger = mode === "next"
+        ? summaryEl?.querySelector("[data-ssg-next-btn]")
+        : summaryEl?.querySelector(`[data-ssg-pill="${mode}"]`);
+      const ok = openPopover(mode, trigger || summaryEl);
+      return { ok, mode, items: collectPopoverItems(mode).map(({ row, ...rest }) => rest) };
+    },
+    close() {
+      closePopover();
+      return { ok: true };
+    },
+    inspect(mode) {
+      const targetMode = mode || popoverMode || "running";
+      const rect = popoverEl?.isConnected ? popoverEl.getBoundingClientRect() : null;
+      return {
+        open: Boolean(popoverEl?.isConnected),
+        mode: popoverMode,
+        rect: rect ? { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) } : null,
+        items: collectPopoverItems(targetMode).map(({ row, ...rest }) => rest),
+      };
+    },
+  };
   window.__cdmFocusCurrent = (state = "unread") => {
     const target = findReadingTarget(state);
     if (!target) return { ok: false, reason: "no-target" };
@@ -1571,9 +2395,13 @@ function activate(api) {
     const key = row.getAttribute("data-row-key");
     const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const rec = key ? stateSince.get(key) : null;
+    const loc = resolveRowLocation(row);
     return {
       key,
-      title: row.querySelector("[data-row-main-button]")?.textContent?.trim()?.slice(0, 40) || "",
+      title: cleanRowTitle(row).slice(0, 40),
+      project: loc.project,
+      group: loc.group || null,
+      branch: loc.branch || null,
       state: sidebar.rowState(row),
       selected: target.getAttribute("data-selected") || null,
       hasCurBadge: Boolean(target.querySelector(":scope > [data-ssg-meta] > [data-ssg-cur]")),
@@ -1600,22 +2428,25 @@ function activate(api) {
     window.removeEventListener("wheel", onUserManualScroll, true);
     window.removeEventListener("touchmove", onUserManualScroll, true);
     window.removeEventListener("blur", onWindowBlur);
+    window.removeEventListener("resize", onWindowResize);
     clearInterval(bgPoll);
     clearTimeout(focusClearTimer);
     clearTimeout(pendingLocateTimer);
     clearSettleGuards();
     clearTimeout(toastTimer);
     clearTimeout(toastRemoveTimer);
+    closePopover();
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
     delete window.__cdmTriageNext;
     delete window.__cdmShortcuts;
+    delete window.__cdmSummaryPopover;
     delete window.__cdmFocusCurrent;
     summaryEl?.remove();
     summaryEl = null;
     toastEl?.remove();
     toastEl = null;
-    document.querySelectorAll("[data-ssg-summary], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
+    document.querySelectorAll("[data-ssg-summary], [data-ssg-popover], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
     document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
     document.querySelectorAll("[data-ssg-has-cur]").forEach((el) => el.removeAttribute("data-ssg-has-cur"));
