@@ -51,10 +51,11 @@ function activate(api) {
   };
 
   const INTENSITIES = {
-    subtle: { bg: 8, bgSelected: 16, bgBreathe: 18, border: 26, glow: 20, shimmer: 20, text: 22 },
-    medium: { bg: 13, bgSelected: 22, bgBreathe: 28, border: 38, glow: 34, shimmer: 30, text: 32 },
-    vivid: { bg: 20, bgSelected: 30, bgBreathe: 38, border: 55, glow: 48, shimmer: 42, text: 44 },
+    subtle: { bg: 10, bgSelected: 18, bgBreathe: 20, border: 28, glow: 22, shimmer: 22, text: 22 },
+    medium: { bg: 16, bgSelected: 24, bgBreathe: 30, border: 40, glow: 36, shimmer: 32, text: 32 },
+    vivid: { bg: 22, bgSelected: 32, bgBreathe: 40, border: 56, glow: 48, shimmer: 44, text: 44 },
   };
+  const CUR_ACCENT = PALETTE_KEY === "claude" ? "#6366F1" : "#D97757";
 
   // Priority order for inbox triage:
   // 1) failed, 2) waiting, 3) unread, 4) running, 5) background
@@ -489,30 +490,46 @@ function activate(api) {
       border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
     }
 
-    /* Right-side compact meta container (elapsed timer + background breathing dot). */
+    /* Right-side compact meta container (current-viewing badge + elapsed timer + background breathing dot). */
     [data-ssg-meta] {
       position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
-      display: inline-flex; align-items: center; gap: 5px;
+      display: inline-flex; align-items: center; gap: 4px;
       pointer-events: none; z-index: 3;
       transition: opacity 140ms ease;
     }
     /* When the row has Claude's native right-side status dot ([data-row-decoration]), sit cleanly to its left. */
     [data-ssg-state="running"] > [data-ssg-meta],
     [data-ssg-state="waiting"] > [data-ssg-meta],
-    [data-ssg-state]:has([data-row-decoration]) > [data-ssg-meta] {
+    [data-ssg-has-meta="1"]:has([data-row-decoration]) > [data-ssg-meta] {
       right: 30px;
     }
-    /* Reserve room on the main title button so long titles ellipsize cleanly before the timer chip. */
+    /* Reserve room on the main title button so long titles ellipsize cleanly before badges/timers. */
     [data-ssg-has-meta="1"] [data-row-main-button] {
       padding-right: 52px !important;
     }
     [data-ssg-has-meta="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
       padding-right: 72px !important;
     }
-    /* Hide meta on row hover so native more-options/archive controls stay unobstructed. */
-    [data-ssg-state]:hover > [data-ssg-meta],
-    [data-ssg-state]:focus-within > [data-ssg-meta] {
+    [data-ssg-has-meta="1"][data-ssg-has-cur="1"][data-ssg-state] [data-row-main-button] {
+      padding-right: 84px !important;
+    }
+    [data-ssg-has-meta="1"][data-ssg-has-cur="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
+      padding-right: 106px !important;
+    }
+    /* Hide meta on row hover / menu open (not on clicking the row itself) so native controls stay unobstructed. */
+    [data-ssg-has-meta="1"]:hover > [data-ssg-meta],
+    [data-ssg-has-meta="1"][data-menu-open="true"] > [data-ssg-meta],
+    [data-ssg-has-meta="1"][data-context-menu-open="true"] > [data-ssg-meta],
+    [data-ssg-has-meta="1"]:has([data-row-controls]:focus-within) > [data-ssg-meta] {
       opacity: 0;
+    }
+    [data-ssg-cur] {
+      font: 700 9.5px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+      padding: 1.5px 5px; border-radius: 4.5px;
+      letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0;
+      color: #FFFFFF;
+      background: ${CUR_ACCENT};
+      box-shadow: 0 1px 4px color-mix(in srgb, ${CUR_ACCENT} 55%, rgba(0, 0, 0, 0.25));
     }
     [data-ssg-bg-dot] {
       width: 6px; height: 6px; border-radius: 50%;
@@ -598,6 +615,38 @@ function activate(api) {
     ${animCss("running", ANIMATION, false)}
     ${animCss("background", BG_ANIMATION, true)}
     ${WAITING_CSS}
+
+    /* Orthogonal focus framing for the currently viewed conversation (placed after ROW_STYLE_CSS/TITLE_TINT_CSS so it wins cleanly) */
+    [data-ssg-has-cur="1"]:not([data-ssg-state]),
+    [data-row-key^="code:"] [data-row][data-selected="focused"]:not([data-ssg-state]) {
+      position: relative;
+      border-radius: var(--df-radius-pill, 8px);
+      background-color: color-mix(in srgb, ${CUR_ACCENT} 28%, transparent) !important;
+      background-image: linear-gradient(
+        95deg,
+        color-mix(in srgb, ${CUR_ACCENT} 34%, transparent) 0%,
+        color-mix(in srgb, ${CUR_ACCENT} 16%, transparent) 100%
+      ) !important;
+      box-shadow: inset 4px 0 0 0 ${CUR_ACCENT},
+                  inset 0 0 0 1.5px color-mix(in srgb, ${CUR_ACCENT} 74%, currentColor),
+                  0 2px 12px -2px color-mix(in srgb, ${CUR_ACCENT} 44%, rgba(0, 0, 0, 0.34)) !important;
+    }
+    [data-row-key^="code:"] [data-row][data-selected="open"]:not([data-ssg-state]):not([data-ssg-has-cur="1"]) {
+      background-color: color-mix(in srgb, ${CUR_ACCENT} 14%, transparent) !important;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, ${CUR_ACCENT} 42%, transparent);
+    }
+    [data-ssg-has-cur="1"] [data-row-main-button],
+    [data-row-key^="code:"] [data-row][data-selected="focused"] [data-row-main-button] {
+      font-weight: 650 !important;
+      color: var(--cds-text-primary, currentColor) !important;
+    }
+    [data-ssg-state][data-ssg-has-cur="1"],
+    [data-ssg-state][data-selected="focused"] {
+      background-color: color-mix(in srgb, ${CUR_ACCENT} 32%, color-mix(in srgb, var(--ssg-color) 14%, transparent)) !important;
+      box-shadow: inset 4px 0 0 0 ${CUR_ACCENT},
+                  inset 0 0 0 1.5px color-mix(in srgb, ${CUR_ACCENT} 78%, currentColor),
+                  0 2px 12px -2px color-mix(in srgb, ${CUR_ACCENT} 48%, rgba(0, 0, 0, 0.36)) !important;
+    }
 
     [data-ssg-orbit] {
       position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2;
@@ -699,8 +748,9 @@ function activate(api) {
     return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
   }
 
-  function updateMeta(row, state, rowKey, now) {
+  function updateMeta(row, state, rowKey, now, isFocused) {
     const wantDot = state === "background";
+    const wantCur = Boolean(isFocused);
     let timerText = "";
     let isStale = false;
     if (SHOW_ELAPSED && TIMED_STATES.has(state) && rowKey) {
@@ -716,12 +766,15 @@ function activate(api) {
     }
 
     let meta = row.querySelector(":scope > [data-ssg-meta]");
-    if (!wantDot && !timerText) {
+    if (!wantCur && !wantDot && !timerText) {
       meta?.remove();
       row.removeAttribute("data-ssg-has-meta");
+      row.removeAttribute("data-ssg-has-cur");
       return;
     }
     row.setAttribute("data-ssg-has-meta", "1");
+    if (wantCur) row.setAttribute("data-ssg-has-cur", "1");
+    else row.removeAttribute("data-ssg-has-cur");
     if (!meta) {
       meta = document.createElement("span");
       meta.setAttribute("data-ssg-meta", "");
@@ -729,12 +782,23 @@ function activate(api) {
       row.appendChild(meta);
     }
 
+    let cur = meta.querySelector(":scope > [data-ssg-cur]");
+    if (wantCur && !cur) {
+      cur = document.createElement("span");
+      cur.setAttribute("data-ssg-cur", "");
+      cur.textContent = "在看";
+      meta.prepend(cur);
+    } else if (!wantCur && cur) {
+      cur.remove();
+    }
+
     let dot = meta.querySelector(":scope > [data-ssg-bg-dot]");
     if (wantDot && !dot) {
       dot = document.createElement("span");
       dot.setAttribute("data-ssg-bg-dot", "");
       dot.title = "Background command running";
-      meta.prepend(dot);
+      if (cur) cur.after(dot);
+      else meta.prepend(dot);
     } else if (!wantDot && dot) {
       dot.remove();
     }
@@ -1077,24 +1141,39 @@ function activate(api) {
   }
 
   function revealRow(row, state, shouldLocate = true) {
-    const section = row.closest("[data-group-section]");
-    if (section) {
-      const toggle = section.querySelector("[data-group-toggle]");
-      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-      if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
-        const more = section.querySelector("[data-ct-more]");
-        if (more && getComputedStyle(row).display === "none") more.click();
+    const rowKey = row.getAttribute("data-row-key") || "";
+    const recentInlineOpen = Boolean(document.querySelector('.dframe-nav-scroll[data-rs-inline-open="1"]'));
+    if (!recentInlineOpen) {
+      const section = row.closest("[data-group-section]");
+      if (section) {
+        const toggle = section.querySelector("[data-group-toggle]");
+        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+        if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
+          const more = section.querySelector("[data-ct-more]");
+          if (more && getComputedStyle(row).display === "none") more.click();
+        }
       }
     }
     const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const sid = sessionIdFromRow(row);
     const prevSnap = snapshotTranscript();
     requestAnimationFrame(() => {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      target.removeAttribute("data-ssg-flash");
-      void target.offsetWidth;
-      target.setAttribute("data-ssg-flash", "");
-      setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
+      const rsRow = recentInlineOpen && rowKey
+        ? [...document.querySelectorAll("[data-rs-panel] button.rs-row[data-rs-key]")].find((b) => b.getAttribute("data-rs-key") === rowKey)
+        : null;
+      if (rsRow) {
+        rsRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        rsRow.removeAttribute("data-rs-flash");
+        void rsRow.offsetWidth;
+        rsRow.setAttribute("data-rs-flash", "1");
+        setTimeout(() => rsRow.removeAttribute("data-rs-flash"), 1200);
+      } else {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.removeAttribute("data-ssg-flash");
+        void target.offsetWidth;
+        target.setAttribute("data-ssg-flash", "");
+        setTimeout(() => target.removeAttribute("data-ssg-flash"), 1200);
+      }
       const mainBtn = row.querySelector("[data-row-main-button]");
       if (mainBtn && !target.hasAttribute("data-selected")) mainBtn.click();
       if (shouldLocate) scheduleLocateAndHighlight(sid, state, prevSnap);
@@ -1407,11 +1486,14 @@ function activate(api) {
 
   function apply() {
     const now = Date.now();
+    const urlMatch = (location.pathname || "").match(/\/(?:epitaxy|code|chat|cowork)\/([^/?#]+)/);
+    const urlSid = urlMatch ? decodeURIComponent(urlMatch[1]) : "";
     const activeRows = new Set();
     const counts = { running: 0, background: 0, waiting: 0, unread: 0, failed: 0 };
 
     for (const row of sidebar.rows()) {
       const rowKey = row.getAttribute("data-row-key") || "";
+      const sid = sessionIdFromRow(row);
       const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
       activeRows.add(target);
       const state = sidebar.rowState(row);
@@ -1443,13 +1525,17 @@ function activate(api) {
       const wantSparks = state === "running" && ANIMATION === "sparks";
       updateSparks(target, wantSparks);
 
-      updateMeta(target, state, rowKey, now);
+      const selVal = target.getAttribute("data-selected") || row.getAttribute("data-selected") || "";
+      const isFocused = selVal === "focused"
+        || (selVal !== "open" && (Boolean(row.querySelector('[aria-current="page"]')) || Boolean(urlSid && sid === urlSid)));
+      updateMeta(target, state, rowKey, now, isFocused);
     }
 
-    for (const stale of document.querySelectorAll("[data-ssg-state]")) {
+    for (const stale of document.querySelectorAll("[data-ssg-state], [data-ssg-has-meta], [data-ssg-has-cur]")) {
       if (!activeRows.has(stale)) {
         stale.removeAttribute("data-ssg-state");
         stale.removeAttribute("data-ssg-has-meta");
+        stale.removeAttribute("data-ssg-has-cur");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
         stale.querySelector(":scope > [data-ssg-meta]")?.remove();
@@ -1483,11 +1569,14 @@ function activate(api) {
   };
   window.__cdmStatusDebug = () => sidebar.rows().map((row) => {
     const key = row.getAttribute("data-row-key");
+    const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const rec = key ? stateSince.get(key) : null;
     return {
       key,
       title: row.querySelector("[data-row-main-button]")?.textContent?.trim()?.slice(0, 40) || "",
       state: sidebar.rowState(row),
+      selected: target.getAttribute("data-selected") || null,
+      hasCurBadge: Boolean(target.querySelector(":scope > [data-ssg-meta] > [data-ssg-cur]")),
       sinceMs: rec ? Date.now() - rec.since : null,
       bg: sidebar.rowBackground(row),
       dots: [...row.querySelectorAll('[role="status"], [role="img"], .status-dot, [data-cds="Pulse"], [class*="df-tab-dot"], [data-attention]')].map((el) => ({
@@ -1529,6 +1618,7 @@ function activate(api) {
     document.querySelectorAll("[data-ssg-summary], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
     document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
+    document.querySelectorAll("[data-ssg-has-cur]").forEach((el) => el.removeAttribute("data-ssg-has-cur"));
     document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
     document.querySelectorAll("[data-ssg-focus-block]").forEach((el) => {
       el.removeAttribute("data-ssg-focus-block");
