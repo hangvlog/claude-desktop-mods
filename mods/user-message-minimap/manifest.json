@@ -1,7 +1,7 @@
 {
   "id": "user-message-minimap",
   "name": "我的消息缩略图 (User Message Minimap)",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Automatically shows a sleek right-edge minimap and expandable outline of ONLY your sent messages inside every session, with hover preview, active viewport sync, instant filtering, and one-click jump.",
   "author": "hangvlog",
   "icon": { "symbol": "list.bullet.indent", "color": "#6366F1" },

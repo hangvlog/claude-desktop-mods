@@ -170,6 +170,7 @@ function activate(api) {
     }
 
     .umm-ticks {
+      position: relative;
       display: flex;
       flex-direction: column;
       align-items: flex-end;
@@ -434,6 +435,7 @@ function activate(api) {
     .umm-search-clear[hidden] { display: none !important; }
 
     .umm-drw-list {
+      position: relative;
       flex: 1;
       min-height: 0;
       overflow-y: auto;
@@ -1255,6 +1257,10 @@ function activate(api) {
   let jumpLockUntil = 0;
   let lastJumpDebug = null;
   let toastTimer = null;
+  let drawerManualScrollUntil = 0;
+  let lastIsAtBottom = false;
+  let needInitialDrawerSync = true;
+  let drawerSyncRaf = 0;
 
   // ---- Build static overlay DOM (mounted on document.body, React-safe) ----
   const rootEl = document.createElement("div");
@@ -1315,6 +1321,9 @@ function activate(api) {
   const drawerEl = document.createElement("div");
   drawerEl.setAttribute("data-umm-drawer", "");
   drawerEl.hidden = true;
+  const markDrawerManualScroll = () => { drawerManualScrollUntil = Date.now() + 1800; };
+  drawerEl.addEventListener("wheel", markDrawerManualScroll, { passive: true });
+  drawerEl.addEventListener("touchmove", markDrawerManualScroll, { passive: true });
 
   const drwHead = document.createElement("div");
   drwHead.className = "umm-drw-head";
@@ -1346,6 +1355,7 @@ function activate(api) {
     api.storage.set("sortOrder", sortOrder);
     updateSortBtn();
     renderDrawerList();
+    scheduleNavigatorScroll(activeIdx, lastIsAtBottom, true);
   });
 
   const pinBtn = document.createElement("button");
@@ -1913,28 +1923,77 @@ function activate(api) {
     stepNextBtn.disabled = prompts.length <= 1 || idx >= prompts.length - 1;
   }
 
-  function setActiveIndex(nextIdx, keepTickCentered = false) {
-    if (nextIdx === activeIdx) return;
-    const prev = activeIdx;
-    activeIdx = nextIdx;
+  function scrollChildIntoBox(box, child) {
+    if (!box || !child) return;
+    const viewH = box.clientHeight;
+    if (viewH <= 0 || box.scrollHeight <= viewH + 1) return;
+    const pad = 6;
+    const childTop = child.offsetTop;
+    const childBottom = childTop + child.offsetHeight;
+    const curTop = box.scrollTop;
+    if (childTop < curTop + pad) {
+      box.scrollTop = Math.max(0, childTop - pad);
+    } else if (childBottom > curTop + viewH - pad) {
+      box.scrollTop = Math.max(0, childBottom - viewH + pad);
+    }
+  }
 
-    if (prev >= 0) {
-      ticksEl.querySelector(`.umm-tick-btn[data-idx="${prev}"]`)?.removeAttribute("data-active");
-      drwListEl.querySelector(`.umm-card[data-idx="${prev}"]`)?.removeAttribute("data-active");
-    }
-    if (nextIdx >= 0) {
-      const tick = ticksEl.querySelector(`.umm-tick-btn[data-idx="${nextIdx}"]`);
-      if (tick) {
-        tick.setAttribute("data-active", "1");
-        if (keepTickCentered) tick.scrollIntoView({ block: "nearest" });
-      }
-      const card = drwListEl.querySelector(`.umm-card[data-idx="${nextIdx}"]`);
-      if (card) {
-        card.setAttribute("data-active", "1");
-        if (drawerOpen && keepTickCentered) card.scrollIntoView({ block: "nearest" });
+  function syncNavigatorScroll(idx, atBottom = false, force = false) {
+    if (rootEl.hidden) return;
+
+    if (!railEl.hidden) {
+      if (atBottom && ticksEl.scrollHeight > ticksEl.clientHeight + 1) {
+        ticksEl.scrollTop = Math.max(0, ticksEl.scrollHeight - ticksEl.clientHeight);
+      } else if (idx >= 0) {
+        const tick = ticksEl.querySelector(`.umm-tick-btn[data-idx="${idx}"]`);
+        if (tick) scrollChildIntoBox(ticksEl, tick);
       }
     }
-    updateStepButtons();
+
+    if (drawerOpen && !drawerEl.hidden) {
+      if (!force && (Date.now() < drawerManualScrollUntil || filterQuery.trim())) return;
+      if (atBottom && !filterQuery.trim()) {
+        if (sortOrder === "asc") {
+          drwListEl.scrollTop = Math.max(0, drwListEl.scrollHeight - drwListEl.clientHeight);
+        } else {
+          drwListEl.scrollTop = 0;
+        }
+        return;
+      }
+      if (idx >= 0) {
+        const card = drwListEl.querySelector(`.umm-card[data-idx="${idx}"]`);
+        if (card) scrollChildIntoBox(drwListEl, card);
+      }
+    }
+  }
+
+  function scheduleNavigatorScroll(idx, atBottom = false, force = false) {
+    syncNavigatorScroll(idx, atBottom, force);
+    if (drawerSyncRaf) cancelAnimationFrame(drawerSyncRaf);
+    drawerSyncRaf = requestAnimationFrame(() => {
+      drawerSyncRaf = 0;
+      syncNavigatorScroll(activeIdx >= 0 ? activeIdx : idx, atBottom, force);
+    });
+  }
+
+  function setActiveIndex(nextIdx, keepTickCentered = false, atBottom = false) {
+    if (nextIdx !== activeIdx) {
+      const prev = activeIdx;
+      activeIdx = nextIdx;
+
+      if (prev >= 0) {
+        ticksEl.querySelector(`.umm-tick-btn[data-idx="${prev}"]`)?.removeAttribute("data-active");
+        drwListEl.querySelector(`.umm-card[data-idx="${prev}"]`)?.removeAttribute("data-active");
+      }
+      if (nextIdx >= 0) {
+        ticksEl.querySelector(`.umm-tick-btn[data-idx="${nextIdx}"]`)?.setAttribute("data-active", "1");
+        drwListEl.querySelector(`.umm-card[data-idx="${nextIdx}"]`)?.setAttribute("data-active", "1");
+      }
+      updateStepButtons();
+    }
+    if (keepTickCentered) {
+      syncNavigatorScroll(nextIdx, atBottom, false);
+    }
   }
 
   function refreshDomFlags() {
@@ -2132,20 +2191,32 @@ function activate(api) {
     if (drawerOpen) {
       renderDrawerList();
       applyVisibilityAndPosition();
-      requestAnimationFrame(() => {
-        const activeCard = drwListEl.querySelector('.umm-card[data-active="1"]');
-        if (activeCard) activeCard.scrollIntoView({ block: "nearest" });
-      });
+      syncActiveFromScroll(true);
+      scheduleNavigatorScroll(activeIdx, lastIsAtBottom, true);
     } else {
       applyVisibilityAndPosition();
     }
   }
 
+  function isScrollerAtBottom(scroller, fiberApi) {
+    if (!scroller) return false;
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (maxScroll <= 4) return true;
+    if (maxScroll - scroller.scrollTop <= 36) return true;
+    try {
+      if (fiberApi?.handle?.isPinned?.()) return true;
+    } catch {
+      // Ignore
+    }
+    return false;
+  }
+
   // ---- Active viewport sync on transcript scroll ----
-  function syncActiveFromScroll() {
+  function syncActiveFromScroll(forceNavSync = false) {
     scrollRaf = 0;
     if (!prompts.length || rootEl.hidden) return;
-    const scroller = boundScroller && boundScroller.isConnected ? boundScroller : findScrollableContainer();
+    const fiberApi = findTranscriptFiberApi();
+    const scroller = boundScroller && boundScroller.isConnected ? boundScroller : findScrollableContainer(fiberApi);
     if (!scroller) return;
     const sRect = scroller.getBoundingClientRect();
     const anchorY = sRect.top + Math.min(180, sRect.height * 0.28);
@@ -2180,22 +2251,46 @@ function activate(api) {
     refreshDomFlags();
 
     if (Date.now() < jumpLockUntil) return;
-    const chosen = bestIdx !== -1 ? bestIdx : (firstVisibleIdx !== -1 ? firstVisibleIdx : (activeIdx >= 0 ? activeIdx : prompts.length - 1));
-    setActiveIndex(chosen, false);
+
+    const atBottom = isScrollerAtBottom(scroller, fiberApi);
+    lastIsAtBottom = atBottom;
+    const atTop = scroller.scrollTop <= 12 && firstVisibleIdx === 0;
+    const chosen = atBottom
+      ? prompts.length - 1
+      : (atTop ? 0 : (bestIdx !== -1 ? bestIdx : (firstVisibleIdx !== -1 ? firstVisibleIdx : (activeIdx >= 0 ? activeIdx : prompts.length - 1))));
+
+    setActiveIndex(chosen, false, atBottom);
+    const shouldForce = forceNavSync === true || needInitialDrawerSync;
+    if (shouldForce) {
+      needInitialDrawerSync = false;
+      scheduleNavigatorScroll(chosen, atBottom, true);
+    } else {
+      syncNavigatorScroll(chosen, atBottom, false);
+    }
   }
 
   function onTranscriptScroll() {
     if (scrollRaf) return;
-    scrollRaf = requestAnimationFrame(syncActiveFromScroll);
+    scrollRaf = requestAnimationFrame(() => syncActiveFromScroll(false));
+  }
+
+  function onScrollerUserInput() {
+    drawerManualScrollUntil = 0;
   }
 
   function bindScrollerIfNeeded() {
     const scroller = findScrollableContainer();
     if (scroller === boundScroller) return;
-    if (boundScroller) boundScroller.removeEventListener("scroll", onTranscriptScroll);
+    if (boundScroller) {
+      boundScroller.removeEventListener("scroll", onTranscriptScroll);
+      boundScroller.removeEventListener("wheel", onScrollerUserInput);
+      boundScroller.removeEventListener("pointerdown", onScrollerUserInput);
+    }
     boundScroller = scroller;
     if (boundScroller) {
       boundScroller.addEventListener("scroll", onTranscriptScroll, { passive: true });
+      boundScroller.addEventListener("wheel", onScrollerUserInput, { passive: true });
+      boundScroller.addEventListener("pointerdown", onScrollerUserInput, { passive: true });
     }
   }
 
@@ -2212,13 +2307,15 @@ function activate(api) {
     if (activeIdx >= prompts.length) activeIdx = prompts.length - 1;
 
     const structSig = computePromptStructSig(prompts);
+    let countChanged = false;
     if (structSig !== lastPromptStructSig) {
       lastPromptStructSig = structSig;
+      countChanged = prompts.length !== prevCount;
       renderRail();
       if (drawerOpen) {
         const prevScroll = drwListEl.scrollTop;
         renderDrawerList();
-        if (prevCount === prompts.length) drwListEl.scrollTop = prevScroll;
+        if (!countChanged) drwListEl.scrollTop = prevScroll;
       }
     } else {
       refreshDomFlags();
@@ -2226,7 +2323,7 @@ function activate(api) {
 
     applyVisibilityAndPosition();
     bindScrollerIfNeeded();
-    syncActiveFromScroll();
+    syncActiveFromScroll(countChanged || needInitialDrawerSync);
   }
 
   async function loadSessionPrompts(sid) {
@@ -2283,6 +2380,8 @@ function activate(api) {
       lastDomSig = "";
       lastPromptStructSig = "";
       jumpLockUntil = 0;
+      lastIsAtBottom = false;
+      needInitialDrawerSync = true;
       filterQuery = "";
       searchInput.value = "";
       searchClearBtn.hidden = true;
@@ -2430,7 +2529,13 @@ function activate(api) {
         scrollTop: Math.round(scroller.scrollTop),
         scrollHeight: Math.round(scroller.scrollHeight),
         clientHeight: Math.round(scroller.clientHeight),
+        isAtBottom: isScrollerAtBottom(scroller, fiberApi),
       } : null,
+      drawerScroll: {
+        scrollTop: Math.round(drwListEl.scrollTop),
+        scrollHeight: Math.round(drwListEl.scrollHeight),
+        clientHeight: Math.round(drwListEl.clientHeight),
+      },
       lastJumpDebug,
       regionRect: r ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } : null,
       railRect: !railEl.hidden ? { x: Math.round(railR.x), y: Math.round(railR.y), w: Math.round(railR.width), h: Math.round(railR.height), right: Math.round(railR.right) } : null,
@@ -2450,8 +2555,13 @@ function activate(api) {
     if (ipcRefreshTimer) clearTimeout(ipcRefreshTimer);
     if (toastTimer) clearTimeout(toastTimer);
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
+    if (drawerSyncRaf) cancelAnimationFrame(drawerSyncRaf);
     clearHighlight();
-    if (boundScroller) boundScroller.removeEventListener("scroll", onTranscriptScroll);
+    if (boundScroller) {
+      boundScroller.removeEventListener("scroll", onTranscriptScroll);
+      boundScroller.removeEventListener("wheel", onScrollerUserInput);
+      boundScroller.removeEventListener("pointerdown", onScrollerUserInput);
+    }
     if (regionObserver) regionObserver.disconnect();
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
