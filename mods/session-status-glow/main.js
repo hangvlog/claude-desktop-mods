@@ -13,6 +13,11 @@ function activate(api) {
   const ROW_STYLE = api.settings.rowStyle;
   const PALETTE_KEY = api.settings.palette;
   const INTENSITY_KEY = api.settings.intensity;
+  const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+  const RAW_CUR_COLOR = String(api.settings.currentSessionColor ?? "").trim();
+  const CUR_INTENSITY_KEY = api.settings.currentSessionIntensity ?? "soft";
+  const RAW_BG_COLOR = String(api.settings.backgroundColor ?? "").trim();
+  const BG_INTENSITY_KEY = api.settings.backgroundIntensity ?? "soft";
   const SHOW_SUMMARY = api.settings.showSummaryBar !== false;
   const SHOW_ELAPSED = api.settings.showElapsed !== false;
   const STALE_MINUTES = Number(api.settings.staleMinutes ?? 15);
@@ -22,7 +27,7 @@ function activate(api) {
   const PALETTES = {
     traffic: {
       running: "#38BDF8",
-      background: "#A855F7",
+      background: "#9E8FB8",
       waiting: "#F59E0B",
       unread: "#22C55E",
       failed: "#EF4444",
@@ -51,11 +56,58 @@ function activate(api) {
   };
 
   const INTENSITIES = {
-    subtle: { bg: 10, bgSelected: 18, bgBreathe: 20, border: 28, glow: 22, shimmer: 22, text: 22 },
-    medium: { bg: 16, bgSelected: 24, bgBreathe: 30, border: 40, glow: 36, shimmer: 32, text: 32 },
-    vivid: { bg: 22, bgSelected: 32, bgBreathe: 40, border: 56, glow: 48, shimmer: 44, text: 44 },
+    subtle: { bg: 10, bgSelected: 18, bgBreathe: 20, border: 28, glow: 22, shimmer: 22, text: 22, barAlpha: 100 },
+    medium: { bg: 16, bgSelected: 24, bgBreathe: 30, border: 40, glow: 36, shimmer: 32, text: 32, barAlpha: 100 },
+    vivid: { bg: 22, bgSelected: 32, bgBreathe: 40, border: 56, glow: 48, shimmer: 44, text: 44, barAlpha: 100 },
   };
-  const CUR_ACCENT = PALETTE_KEY === "claude" ? "#6366F1" : "#D97757";
+
+  const CUR_INTENSITIES = {
+    subtle: {
+      bg: 7, gradStart: 9, gradEnd: 3, bgLight: 6, hover: 11, hoverLight: 9,
+      activeBg: 10, activeHover: 14, openBg: 4,
+      barW: 2.5, barAlpha: 60, ring: 22, ringLight: 24, ringW: 1, openRing: 16,
+      shadow: 0, shadowLight: 0,
+      solidBadge: false, badgeBg: 16, badgeBorder: 28, badgeTextMix: 68, badgeAlpha: 16,
+    },
+    soft: {
+      bg: 11, gradStart: 14, gradEnd: 6, bgLight: 9, hover: 16, hoverLight: 13,
+      activeBg: 14, activeHover: 19, openBg: 6,
+      barW: 3, barAlpha: 78, ring: 34, ringLight: 36, ringW: 1, openRing: 22,
+      shadow: 14, shadowLight: 10,
+      solidBadge: false, badgeBg: 20, badgeBorder: 36, badgeTextMix: 78, badgeAlpha: 20,
+    },
+    medium: {
+      bg: 17, gradStart: 21, gradEnd: 10, bgLight: 14, hover: 23, hoverLight: 19,
+      activeBg: 20, activeHover: 26, openBg: 9,
+      barW: 3.5, barAlpha: 90, ring: 50, ringLight: 48, ringW: 1.25, openRing: 30,
+      shadow: 24, shadowLight: 18,
+      solidBadge: true, badgeBg: 86, badgeBorder: 0, badgeTextMix: 0, badgeAlpha: 86,
+    },
+    vivid: {
+      bg: 25, gradStart: 30, gradEnd: 14, bgLight: 20, hover: 32, hoverLight: 26,
+      activeBg: 28, activeHover: 35, openBg: 13,
+      barW: 4, barAlpha: 100, ring: 68, ringLight: 62, ringW: 1.5, openRing: 40,
+      shadow: 36, shadowLight: 28,
+      solidBadge: true, badgeBg: 100, badgeBorder: 0, badgeTextMix: 0, badgeAlpha: 100,
+    },
+  };
+
+  const BG_INTENSITIES = {
+    subtle: { bg: 5, bgSelected: 9, bgBreathe: 10, border: 16, glow: 10, shimmer: 14, text: 14, barAlpha: 48 },
+    soft: { bg: 8, bgSelected: 13, bgBreathe: 15, border: 24, glow: 16, shimmer: 20, text: 20, barAlpha: 66 },
+  };
+
+  function isLightHex(hex) {
+    const clean = String(hex || "").replace(/^#/, "");
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.62;
+  }
+
+  const CUR_ACCENT = HEX_COLOR_RE.test(RAW_CUR_COLOR) ? RAW_CUR_COLOR : "#8D96A5";
+  const curLevel = CUR_INTENSITIES[CUR_INTENSITY_KEY] ?? CUR_INTENSITIES.soft;
 
   // Priority order for inbox triage:
   // 1) failed, 2) waiting, 3) unread, 4) running, 5) background
@@ -158,8 +210,25 @@ function activate(api) {
 
   const TIMED_STATES = new Set(["running", "background", "waiting"]);
 
-  const colors = PALETTES[PALETTE_KEY] ?? PALETTES.traffic;
+  const colors = { ...(PALETTES[PALETTE_KEY] ?? PALETTES.traffic) };
+  if (HEX_COLOR_RE.test(RAW_BG_COLOR)) colors.background = RAW_BG_COLOR;
   const level = INTENSITIES[INTENSITY_KEY] ?? INTENSITIES.medium;
+  const bgLevel = BG_INTENSITIES[BG_INTENSITY_KEY] ?? level;
+
+  const publishedTheme = {
+    colors: { ...colors, idle: "#94A3B8" },
+    staleMinutes: Number.isFinite(STALE_MINUTES) ? STALE_MINUTES : 15,
+    curAccent: CUR_ACCENT,
+    curLevel: { ...curLevel },
+    curIsLight: isLightHex(CUR_ACCENT),
+    bgLevel: { ...bgLevel },
+    bgIntensityKey: BG_INTENSITY_KEY,
+  };
+  window.__cdmSsgTheme = publishedTheme;
+  window.dispatchEvent(new CustomEvent("cdm:ssg-theme-changed", { detail: publishedTheme }));
+  api.onCleanup(() => {
+    if (window.__cdmSsgTheme === publishedTheme) delete window.__cdmSsgTheme;
+  });
 
   const ORBIT_DASH = 56;
   const ORBIT_SPEED = 165; // px per second
@@ -218,20 +287,23 @@ function activate(api) {
       }`,
   };
 
-  function animCss(stateName, kind, slow) {
+  function animCss(stateName, kind, slow, animLevel = level) {
     const sel = `[data-ssg-state="${stateName}"]`;
+    const isBg = stateName === "background";
     const durPulse = slow ? "2.8s" : "2.0s";
     const durShimmer = slow ? "2.8s" : "2.1s";
     const durBreathe = slow ? "3.2s" : "2.4s";
     const durBar = slow ? "2.2s" : "1.5s";
+    const pulseKf = isBg ? "ssg-bg-pulse" : "ssg-pulse";
+    const breatheKf = isBg ? "ssg-bg-breathe" : "ssg-breathe";
     switch (kind) {
       case "pulse":
         return `
           @media (prefers-reduced-motion: no-preference) {
-            ${sel} { animation: ssg-pulse ${durPulse} ease-in-out infinite; }
+            ${sel} { animation: ${pulseKf} ${durPulse} ease-in-out infinite; }
           }
           @media (prefers-reduced-motion: reduce) {
-            ${sel} { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) 70%, transparent); }
+            ${sel} { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ssg-color) ${Math.min(70, Math.round(animLevel.border * 1.4))}%, transparent); }
           }`;
       case "shimmer":
         return `
@@ -239,7 +311,7 @@ function activate(api) {
             background-image: linear-gradient(
               105deg,
               transparent 32%,
-              color-mix(in srgb, var(--ssg-color) ${level.shimmer}%, transparent) 50%,
+              color-mix(in srgb, var(--ssg-color) ${animLevel.shimmer}%, transparent) 50%,
               transparent 68%
             ) !important;
             background-size: 240% 100% !important;
@@ -249,20 +321,20 @@ function activate(api) {
             ${sel} { animation: ssg-shimmer ${durShimmer} linear infinite; }
           }
           @media (prefers-reduced-motion: reduce) {
-            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important; }
+            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${animLevel.bgBreathe}%, transparent) !important; }
           }`;
       case "breathe":
         return `
           @media (prefers-reduced-motion: no-preference) {
-            ${sel} { animation: ssg-breathe ${durBreathe} ease-in-out infinite; }
+            ${sel} { animation: ${breatheKf} ${durBreathe} ease-in-out infinite; }
           }
           @media (prefers-reduced-motion: reduce) {
-            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent) !important; }
+            ${sel} { background-color: color-mix(in srgb, var(--ssg-color) ${animLevel.bgBreathe}%, transparent) !important; }
           }`;
       case "bar":
         return `
           ${sel} {
-            background-image: linear-gradient(90deg, transparent, var(--ssg-color), transparent) !important;
+            background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ssg-color) ${animLevel.barAlpha}%, transparent), transparent) !important;
             background-size: 42% 2px !important;
             background-position: -70% 100% !important;
             background-repeat: no-repeat !important;
@@ -272,7 +344,7 @@ function activate(api) {
           }
           @media (prefers-reduced-motion: reduce) {
             ${sel} {
-              background-image: linear-gradient(var(--ssg-color), var(--ssg-color)) !important;
+              background-image: linear-gradient(color-mix(in srgb, var(--ssg-color) ${animLevel.barAlpha}%, transparent), color-mix(in srgb, var(--ssg-color) ${animLevel.barAlpha}%, transparent)) !important;
               background-size: 100% 2px !important;
               background-position: 0 100% !important;
             }
@@ -287,6 +359,55 @@ function activate(api) {
         return "";
     }
   }
+
+  const BG_BAR_COLOR = `color-mix(in srgb, var(--ssg-color) ${bgLevel.barAlpha}%, transparent)`;
+  const BG_ROW_STYLE_CSS = BG_INTENSITY_KEY === "follow" ? "" : (() => {
+    const bgTitle = TINT_TITLE
+      ? `
+        [data-row-key][data-ssg-state="background"] [data-row-main-button],
+        [data-row-key] [data-ssg-state="background"] [data-row-main-button] {
+          color: color-mix(in oklab, var(--ssg-color) ${bgLevel.text}%, currentColor) !important;
+        }`
+      : "";
+    if (ROW_STYLE === "tint") {
+      return `
+        [data-ssg-state="background"] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bg}%, transparent) !important;
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.border * 0.55)}%, transparent);
+        }
+        [data-ssg-state="background"][data-selected] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgSelected}%, transparent) !important;
+        }${bgTitle}`;
+    }
+    if (ROW_STYLE === "bar") {
+      return `
+        [data-ssg-state="background"] {
+          box-shadow: inset 3px 0 0 0 ${BG_BAR_COLOR};
+        }
+        [data-ssg-state="background"]:hover, [data-ssg-state="background"][data-selected] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bg}%, transparent) !important;
+        }${bgTitle}`;
+    }
+    if (ROW_STYLE === "outline") {
+      return `
+        [data-ssg-state="background"] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.bg * 0.5)}%, transparent) !important;
+          box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--ssg-color) ${bgLevel.border}%, transparent);
+        }
+        [data-ssg-state="background"][data-selected] {
+          background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgSelected}%, transparent) !important;
+        }${bgTitle}`;
+    }
+    return `
+      [data-ssg-state="background"] {
+        background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bg}%, transparent) !important;
+        box-shadow: inset 3px 0 0 0 ${BG_BAR_COLOR},
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.border * 0.6)}%, transparent);
+      }
+      [data-ssg-state="background"][data-selected] {
+        background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgSelected}%, transparent) !important;
+      }${bgTitle}`;
+  })();
 
   const WAITING_CSS = WAITING_PULSE
     ? `
@@ -327,6 +448,12 @@ function activate(api) {
                     0 0 10px color-mix(in srgb, var(--ssg-color) ${level.glow}%, transparent);
       }
     }
+    @keyframes ssg-bg-pulse {
+      50% {
+        box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--ssg-color) ${Math.min(80, Math.round(bgLevel.border * 1.6))}%, transparent),
+                    0 0 8px color-mix(in srgb, var(--ssg-color) ${bgLevel.glow}%, transparent);
+      }
+    }
     @keyframes ssg-shimmer {
       from { background-position: 160% 0; }
       to { background-position: -60% 0; }
@@ -336,6 +463,14 @@ function activate(api) {
         background-color: color-mix(in srgb, var(--ssg-color) ${level.bgBreathe}%, transparent);
         box-shadow: inset 3px 0 0 0 var(--ssg-color),
                     0 0 8px color-mix(in srgb, var(--ssg-color) ${Math.round(level.glow * 0.75)}%, transparent);
+      }
+    }
+    @keyframes ssg-bg-breathe {
+      50% {
+        background-color: color-mix(in srgb, var(--ssg-color) ${bgLevel.bgBreathe}%, transparent);
+        box-shadow: inset 3px 0 0 0 ${BG_BAR_COLOR},
+                    inset 0 0 0 1px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.border * 0.75)}%, transparent),
+                    0 0 6px color-mix(in srgb, var(--ssg-color) ${Math.round(bgLevel.glow * 0.7)}%, transparent);
       }
     }
     @keyframes ssg-bar {
@@ -527,9 +662,13 @@ function activate(api) {
       font: 700 9.5px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
       padding: 1.5px 5px; border-radius: 4.5px;
       letter-spacing: 0.01em; white-space: nowrap; flex-shrink: 0;
-      color: #FFFFFF;
-      background: ${CUR_ACCENT};
-      box-shadow: 0 1px 4px color-mix(in srgb, ${CUR_ACCENT} 55%, rgba(0, 0, 0, 0.25));
+      ${curLevel.solidBadge
+        ? `color: ${isLightHex(CUR_ACCENT) ? "#18181B" : "#FFFFFF"};
+      background: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.badgeAlpha}%, transparent);
+      box-shadow: 0 1px 4px color-mix(in srgb, ${CUR_ACCENT} ${Math.round(curLevel.shadow * 1.1)}%, rgba(0, 0, 0, 0.2));`
+        : `color: color-mix(in oklab, ${CUR_ACCENT} ${curLevel.badgeTextMix}%, currentColor);
+      background: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.badgeBg}%, transparent);
+      border: 1px solid color-mix(in srgb, ${CUR_ACCENT} ${curLevel.badgeBorder}%, transparent);`}
     }
     [data-ssg-bg-dot] {
       width: 6px; height: 6px; border-radius: 50%;
@@ -785,8 +924,9 @@ function activate(api) {
 
     ${ROW_STYLE_CSS[ROW_STYLE] ?? ROW_STYLE_CSS["tint-bar"]}
     ${TITLE_TINT_CSS}
-    ${animCss("running", ANIMATION, false)}
-    ${animCss("background", BG_ANIMATION, true)}
+    ${BG_ROW_STYLE_CSS}
+    ${animCss("running", ANIMATION, false, level)}
+    ${animCss("background", BG_ANIMATION, true, bgLevel)}
     ${WAITING_CSS}
 
     /* Orthogonal focus framing for the currently viewed conversation (placed after ROW_STYLE_CSS/TITLE_TINT_CSS so it wins cleanly) */
@@ -794,19 +934,19 @@ function activate(api) {
     [data-row-key^="code:"] [data-row][data-selected="focused"]:not([data-ssg-state]) {
       position: relative;
       border-radius: var(--df-radius-pill, 8px);
-      background-color: color-mix(in srgb, ${CUR_ACCENT} 28%, transparent) !important;
+      background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.bg}%, transparent) !important;
       background-image: linear-gradient(
         95deg,
-        color-mix(in srgb, ${CUR_ACCENT} 34%, transparent) 0%,
-        color-mix(in srgb, ${CUR_ACCENT} 16%, transparent) 100%
+        color-mix(in srgb, ${CUR_ACCENT} ${curLevel.gradStart}%, transparent) 0%,
+        color-mix(in srgb, ${CUR_ACCENT} ${curLevel.gradEnd}%, transparent) 100%
       ) !important;
-      box-shadow: inset 4px 0 0 0 ${CUR_ACCENT},
-                  inset 0 0 0 1.5px color-mix(in srgb, ${CUR_ACCENT} 74%, currentColor),
-                  0 2px 12px -2px color-mix(in srgb, ${CUR_ACCENT} 44%, rgba(0, 0, 0, 0.34)) !important;
+      box-shadow: inset ${curLevel.barW}px 0 0 0 color-mix(in srgb, ${CUR_ACCENT} ${curLevel.barAlpha}%, transparent),
+                  inset 0 0 0 ${curLevel.ringW}px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.ring}%, transparent)${curLevel.shadow > 0 ? `,
+                  0 2px 10px -2px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.shadow}%, rgba(0, 0, 0, 0.22))` : ""} !important;
     }
     [data-row-key^="code:"] [data-row][data-selected="open"]:not([data-ssg-state]):not([data-ssg-has-cur="1"]) {
-      background-color: color-mix(in srgb, ${CUR_ACCENT} 14%, transparent) !important;
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, ${CUR_ACCENT} 42%, transparent);
+      background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.openBg}%, transparent) !important;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, ${CUR_ACCENT} ${curLevel.openRing}%, transparent);
     }
     [data-ssg-has-cur="1"] [data-row-main-button],
     [data-row-key^="code:"] [data-row][data-selected="focused"] [data-row-main-button] {
@@ -815,10 +955,10 @@ function activate(api) {
     }
     [data-ssg-state][data-ssg-has-cur="1"],
     [data-ssg-state][data-selected="focused"] {
-      background-color: color-mix(in srgb, ${CUR_ACCENT} 32%, color-mix(in srgb, var(--ssg-color) 14%, transparent)) !important;
-      box-shadow: inset 4px 0 0 0 ${CUR_ACCENT},
-                  inset 0 0 0 1.5px color-mix(in srgb, ${CUR_ACCENT} 78%, currentColor),
-                  0 2px 12px -2px color-mix(in srgb, ${CUR_ACCENT} 48%, rgba(0, 0, 0, 0.36)) !important;
+      background-color: color-mix(in srgb, ${CUR_ACCENT} ${curLevel.activeBg}%, color-mix(in srgb, var(--ssg-color) 12%, transparent)) !important;
+      box-shadow: inset ${curLevel.barW}px 0 0 0 color-mix(in srgb, ${CUR_ACCENT} ${curLevel.barAlpha}%, transparent),
+                  inset 0 0 0 ${curLevel.ringW}px color-mix(in srgb, ${CUR_ACCENT} ${Math.min(82, curLevel.ring + 6)}%, transparent)${curLevel.shadow > 0 ? `,
+                  0 2px 10px -2px color-mix(in srgb, ${CUR_ACCENT} ${Math.min(44, curLevel.shadow + 4)}%, rgba(0, 0, 0, 0.24))` : ""} !important;
     }
 
     [data-ssg-orbit] {
