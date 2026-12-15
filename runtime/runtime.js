@@ -458,13 +458,18 @@ function claudeDesktopMods(mods, builtAt) {
 
   const assetCache = (window.__cdmAssets ??= {});
   const resolveAssets = (mod) => {
-    const cached = (assetCache[mod.id] ??= {});
+    const entries = Object.entries(mod.assets ?? {});
+    if (!entries.length) {
+      assetBytesByMod.set(mod.id, 0);
+      return {};
+    }
+    const cached = assetCache[mod.id] && typeof assetCache[mod.id] === "object" ? assetCache[mod.id] : null;
     const resolved = {};
-    for (const [name, value] of Object.entries(mod.assets ?? {})) {
+    for (const [name, value] of entries) {
       if (value !== null && value !== undefined) {
-        cached[name] = value;
+        (assetCache[mod.id] ??= {})[name] = value;
         resolved[name] = value;
-      } else if (cached[name] !== undefined) {
+      } else if (cached && cached[name] !== undefined) {
         resolved[name] = cached[name];
       }
     }
