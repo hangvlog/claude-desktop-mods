@@ -12,13 +12,24 @@ function activate(api) {
   ];
 
   const TIME_RANGES = [
-    { id: "today", label: "今天" },
-    { id: "1d", label: "近1天" },
-    { id: "3d", label: "近3天" },
-    { id: "7d", label: "近7天" },
-    { id: "30d", label: "近30天" },
-    { id: "all", label: "全部" },
+    { id: "1d", label: "近1天", days: 1 },
+    { id: "2d", label: "近2天", days: 2 },
+    { id: "3d", label: "近3天", days: 3 },
+    { id: "7d", label: "近7天", days: 7 },
+    { id: "30d", label: "近30天", days: 30 },
+    { id: "all", label: "全部", days: Infinity },
   ];
+
+  function normalizeTimeRangeId(val, fallback = "3d") {
+    if (val === "today") return "1d";
+    return TIME_RANGES.some((r) => r.id === val) ? val : fallback;
+  }
+
+  function nextLargerTimeRange(rangeId) {
+    const idx = TIME_RANGES.findIndex((r) => r.id === rangeId);
+    if (idx === -1 || idx >= TIME_RANGES.length - 1) return "all";
+    return TIME_RANGES[idx + 1].id;
+  }
 
   const VIEWS = [
     { id: "search", label: "搜索" },
@@ -37,9 +48,7 @@ function activate(api) {
   const DEFAULT_SCOPE = SCOPES.some((s) => s.id === api.settings.defaultScope)
     ? api.settings.defaultScope
     : "user-only";
-  const DEFAULT_TIME_RANGE = TIME_RANGES.some((r) => r.id === api.settings.defaultTimeRange)
-    ? api.settings.defaultTimeRange
-    : "3d";
+  const DEFAULT_TIME_RANGE = normalizeTimeRangeId(api.settings.defaultTimeRange, "3d");
   const DEFAULT_SCHEDULED_MODE = SCHEDULED_MODES.some((m) => m.id === api.settings.defaultScheduledMode)
     ? api.settings.defaultScheduledMode
     : "include";
@@ -1208,7 +1217,7 @@ function activate(api) {
     const seenPrompt = new Set();
     const seenAssistant = new Set();
     let assistantChars = 0;
-    const MAX_ASSISTANT_CHARS = 160_000;
+    const MAX_ASSISTANT_CHARS = 240_000;
 
     for (const rec of messages) {
       const p = extractPromptFromRecord(rec);
@@ -1246,16 +1255,10 @@ function activate(api) {
 
   // ---- Time & formatting helpers ----
   function computeSinceMs(rangeId, now = Date.now()) {
-    if (rangeId === "all") return undefined;
-    if (rangeId === "today") {
-      const d = new Date(now);
-      return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    }
-    if (rangeId === "1d") return now - 24 * 3600_000;
-    if (rangeId === "3d") return now - 3 * 24 * 3600_000;
-    if (rangeId === "7d") return now - 7 * 24 * 3600_000;
-    if (rangeId === "30d") return now - 30 * 24 * 3600_000;
-    return undefined;
+    const normalized = normalizeTimeRangeId(rangeId, "all");
+    const entry = TIME_RANGES.find((r) => r.id === normalized);
+    if (!entry || !Number.isFinite(entry.days)) return undefined;
+    return now - entry.days * 24 * 3600_000;
   }
 
   function formatRelativeTime(ts, now = Date.now()) {
@@ -1434,21 +1437,77 @@ function activate(api) {
     return [];
   }
 
-  // ---- Session metadata & LRU user-prompt cache ----
-  const PROMPT_CACHE_MAX = 260;
-  const promptCache = new Map(); // sid -> { lastActivityAt, prompts }
+  // ---- Session metadata, LRU transcript cache & incremental query caches ----
+  const PROMPT_CACHE_MAX = 400;
+  const WORKER_CACHE_MAX = 48;
+  const QUERY_EVAL_CACHE_MAX = 48;
+  const DELTA_DIRECT_SCAN_MAX = 24;
+  const promptCache = new Map(); // sid -> { lastActivityAt, humanPrompts, scheduledPrompts, assistantMsgs, detectedTaskName }
+  const workerSearchCache = new Map(); // `${lowerQuery}\0${includeArchived?1:0}` -> { hitsBySid: Map, coveredBySid: Map, updatedAt }
+  const queryEvalCache = new Map(); // `${lowerQuery}\0${scope}\0${includeSched?1:0}` -> { bySid: Map, updatedAt }
   let sessionsById = new Map(); // sid -> normalized session meta
   let sessionsList = [];
   let sessionsLoadedAt = 0;
   let archivedLoadedOnce = false;
 
-  function touchPromptCache(sid, entry) {
-    promptCache.delete(sid);
-    promptCache.set(sid, entry);
-    if (promptCache.size > PROMPT_CACHE_MAX) {
-      const oldestKey = promptCache.keys().next().value;
-      if (oldestKey !== undefined) promptCache.delete(oldestKey);
+  function touchLruMap(map, key, val, maxSize) {
+    map.delete(key);
+    map.set(key, val);
+    if (map.size > maxSize) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
     }
+    return val;
+  }
+
+  function touchPromptCache(sid, entry) {
+    touchLruMap(promptCache, sid, entry, PROMPT_CACHE_MAX);
+  }
+
+  function getOrCreateWorkerCache(lowerQuery, withArchived) {
+    const key = `${lowerQuery}\0${withArchived ? 1 : 0}`;
+    let entry = workerSearchCache.get(key);
+    if (!entry) {
+      entry = { hitsBySid: new Map(), coveredBySid: new Map(), updatedAt: Date.now() };
+    } else {
+      entry.updatedAt = Date.now();
+    }
+    return touchLruMap(workerSearchCache, key, entry, WORKER_CACHE_MAX);
+  }
+
+  function getOrCreateQueryEvalCache(lowerQuery, scopeId, includeSchedTriggers) {
+    const key = `${lowerQuery}\0${scopeId}\0${includeSchedTriggers ? 1 : 0}`;
+    let entry = queryEvalCache.get(key);
+    if (!entry) {
+      entry = { bySid: new Map(), updatedAt: Date.now() };
+    } else {
+      entry.updatedAt = Date.now();
+    }
+    return touchLruMap(queryEvalCache, key, entry, QUERY_EVAL_CACHE_MAX);
+  }
+
+  function matchTranscriptDataForAll(data, terms, includeSchedTriggers = true) {
+    if (!data) return null;
+    const prompts = getPromptsFromEntry(data, includeSchedTriggers);
+    const matchedPrompt = [...prompts].reverse().find((p) => matchesTerms(p.text, terms)) || null;
+    if (matchedPrompt) {
+      return {
+        snippet: matchedPrompt.text,
+        snippetKind: matchedPrompt.isScheduledTrigger ? "trigger" : "user",
+        locatePrompt: matchedPrompt,
+        detectedTaskName: data.detectedTaskName || "",
+      };
+    }
+    const matchedAssistant = [...(data.assistantMsgs || [])].reverse().find((a) => matchesTerms(a.text, terms)) || null;
+    if (matchedAssistant) {
+      return {
+        snippet: matchedAssistant.text,
+        snippetKind: "assistant",
+        locatePrompt: null,
+        detectedTaskName: data.detectedTaskName || "",
+      };
+    }
+    return null;
   }
 
   async function refreshSessionIndex(force = false, wantArchived = false) {
@@ -2026,7 +2085,10 @@ function activate(api) {
   let isOpen = false;
   let activeView = DEFAULT_VIEW; // "search" | "timeline"
   let scope = loadInitialFilter("scope", DEFAULT_SCOPE, new Set(SCOPES.map((s) => s.id)));
-  let timeRange = loadInitialFilter("timeRange", DEFAULT_TIME_RANGE, new Set(TIME_RANGES.map((r) => r.id)));
+  let timeRange = normalizeTimeRangeId(
+    REMEMBER_FILTERS ? api.storage.get("timeRange") : DEFAULT_TIME_RANGE,
+    DEFAULT_TIME_RANGE
+  );
   let scheduledMode = loadInitialFilter("scheduledMode", DEFAULT_SCHEDULED_MODE, new Set(SCHEDULED_MODES.map((m) => m.id)));
   let includeArchived = loadInitialFilter("includeArchived", DEFAULT_INCLUDE_ARCHIVED, null);
   let query = "";
@@ -2041,7 +2103,7 @@ function activate(api) {
   }
 
   // Timeline state
-  const TIMELINE_BATCH_SESSIONS = 60;
+  const TIMELINE_BATCH_SESSIONS = 80;
   const TIMELINE_PAGE_MESSAGES = 60;
   const SCHEDULED_SCAN_CAP = 60;
   let timelineProjectFilter = ""; // "" means all projects
@@ -2051,6 +2113,7 @@ function activate(api) {
   let timelineSessionsPool = []; // eligible sessions in current timeRange
   let timelineScannedCount = 0;
   let timelineCacheHits = 0;
+  let timelineNeedsSort = false;
   let lastTimelineStats = {
     timeRange,
     scheduledMode,
@@ -2367,8 +2430,12 @@ function activate(api) {
   }
 
   function renderActiveView() {
-    if (activeView === "timeline") renderTimeline();
-    else renderResults();
+    if (activeView === "timeline") {
+      sortTimelineMessages();
+      renderTimeline();
+    } else {
+      renderResults();
+    }
   }
 
   function scheduleRenderList() {
@@ -2402,7 +2469,7 @@ function activate(api) {
         const actions = document.createElement("div");
         actions.className = "ss-empty-actions";
         if (timeRange !== "all") {
-          const nextR = timeRange === "today" ? "3d" : (timeRange === "1d" ? "3d" : (timeRange === "3d" ? "7d" : "all"));
+          const nextR = nextLargerTimeRange(timeRange);
           const nextLbl = TIME_RANGES.find((r) => r.id === nextR)?.label || "全部";
           const b = document.createElement("button");
           b.type = "button";
@@ -2788,7 +2855,7 @@ function activate(api) {
         const actions = document.createElement("div");
         actions.className = "ss-empty-actions";
         if (timeRange !== "all") {
-          const nextR = timeRange === "today" ? "3d" : (timeRange === "1d" ? "3d" : (timeRange === "3d" ? "7d" : "all"));
+          const nextR = nextLargerTimeRange(timeRange);
           const nextLbl = TIME_RANGES.find((r) => r.id === nextR)?.label || "全部";
           const b = document.createElement("button");
           b.type = "button";
@@ -2935,28 +3002,66 @@ function activate(api) {
     ensureSelectedVisible();
   }
 
+  function sortTimelineMessages() {
+    if (!timelineNeedsSort) return;
+    timelineNeedsSort = false;
+    timelineAllMessages.sort((a, b) => {
+      if (b.msgTs !== a.msgTs) return b.msgTs - a.msgTs;
+      if (b.sessionLastActivityAt !== a.sessionLastActivityAt) return b.sessionLastActivityAt - a.sessionLastActivityAt;
+      return (b.prompt.index || 0) - (a.prompt.index || 0);
+    });
+  }
+
+  function appendSessionTimelineMessages(sess, data, includeScheduledTriggers, sinceMs) {
+    const prompts = getPromptsFromEntry(data, includeScheduledTriggers && sess.isScheduled);
+    const resolvedTaskName = sess.scheduledTaskName || data.detectedTaskName || sess.scheduledTaskId || "";
+    let added = 0;
+    for (const p of prompts) {
+      const msgTs = p.ts || sess.lastActivityAt || 0;
+      if (sinceMs !== undefined && msgTs && msgTs < sinceMs) continue;
+      timelineAllMessages.push({
+        sessionId: sess.sessionId,
+        sessionTitle: sess.title,
+        project: sess.project,
+        projectColor: sess.projectColor,
+        isArchived: sess.isArchived,
+        isScheduled: sess.isScheduled,
+        isScheduledTrigger: Boolean(p.isScheduledTrigger),
+        scheduledTaskId: sess.scheduledTaskId,
+        scheduledTaskName: resolvedTaskName,
+        sessionLastActivityAt: sess.lastActivityAt,
+        msgTs,
+        text: p.text,
+        prompt: p,
+        searchHaystack: `${p.text} ${sess.title} ${resolvedTaskName} ${sess.project} ${sess.branch}`.toLowerCase(),
+      });
+      added += 1;
+    }
+    if (added > 0) timelineNeedsSort = true;
+    return added;
+  }
+
   async function scanTimelineRange(seq, startIdx, endIdx, sinceMs, t0) {
     const CONCURRENCY = 4;
-    let cursor = startIdx;
     const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
+    const includeScheduledTriggers = scheduledMode !== "exclude";
 
     const flush = (done = false) => {
       if (seq !== searchSeq) return;
-      timelineAllMessages.sort((a, b) => {
-        if (b.msgTs !== a.msgTs) return b.msgTs - a.msgTs;
-        if (b.sessionLastActivityAt !== a.sessionLastActivityAt) return b.sessionLastActivityAt - a.sessionLastActivityAt;
-        return (b.prompt.index || 0) - (a.prompt.index || 0);
-      });
-      const filteredCount = getFilteredTimelineMessages().length;
-      const elapsed = Math.round(performance.now() - t0);
       if (done) {
+        sortTimelineMessages();
+        const filteredCount = getFilteredTimelineMessages().length;
+        const elapsed = Math.round(performance.now() - t0);
+        const deltaScanned = timelineScannedCount - timelineCacheHits;
         isSearching = false;
         const unscanned = timelineSessionsPool.length - timelineScannedCount;
         statusText = `${rangeLabel}共 ${filteredCount} 条用户消息`
           + (query.trim() || timelineProjectFilter ? `（总计 ${timelineAllMessages.length} 条）` : "")
           + ` · 已扫 ${timelineScannedCount}/${timelineSessionsPool.length} 会话`
           + (unscanned > 0 ? "（可继续加载更早）" : "");
-        statusMeta = `${elapsed}ms · 缓存 ${timelineCacheHits}/${timelineScannedCount}`;
+        statusMeta = deltaScanned === 0 && timelineCacheHits > 0
+          ? `${elapsed}ms · 全量复用 ${timelineCacheHits}`
+          : `${elapsed}ms · 复用 ${timelineCacheHits} / 增量 ${deltaScanned}`;
         lastTimelineStats = {
           timeRange,
           scheduledMode,
@@ -2967,58 +3072,70 @@ function activate(api) {
           eligibleSessions: timelineSessionsPool.length,
           scannedSessions: timelineScannedCount,
           cacheHits: timelineCacheHits,
+          reusedSessions: timelineCacheHits,
+          deltaScanned,
           totalMessages: timelineAllMessages.length,
           filteredMessages: filteredCount,
           elapsedMs: elapsed,
         };
         renderTimeline();
       } else {
-        statusText = `正在汇总${rangeLabel}消息历史 ${timelineScannedCount}/${endIdx} 会话 · 已收集 ${timelineAllMessages.length} 条…`;
-        statusMeta = `已过滤 AI 回复与工具噪音`;
+        const deltaDone = timelineScannedCount - timelineCacheHits;
+        const deltaTotal = endIdx - timelineCacheHits;
+        statusText = timelineCacheHits > 0
+          ? `已复用 ${timelineCacheHits} 会话，正在增量扫描 ${deltaDone}/${Math.max(1, deltaTotal)}…`
+          : `正在汇总${rangeLabel}消息历史 ${timelineScannedCount}/${endIdx} 会话 · 已收集 ${timelineAllMessages.length} 条…`;
+        statusMeta = `已收集 ${timelineAllMessages.length} 条`;
         scheduleRenderList();
       }
     };
 
-    const includeScheduledTriggers = scheduledMode !== "exclude";
+    // Pass 1 (synchronous): immediately consume all sessions already warm in promptCache
+    // so shrinking/expanding windows shows reused messages at 0ms with 0 IPC.
+    const uncachedSessions = [];
+    for (let i = startIdx; i < endIdx; i++) {
+      const sess = timelineSessionsPool[i];
+      const cached = promptCache.get(sess.sessionId);
+      if (cached && cached.lastActivityAt === sess.lastActivityAt) {
+        touchPromptCache(sess.sessionId, cached);
+        timelineScannedCount += 1;
+        timelineCacheHits += 1;
+        appendSessionTimelineMessages(sess, cached, includeScheduledTriggers, sinceMs);
+      } else {
+        uncachedSessions.push(sess);
+      }
+    }
 
+    if (!uncachedSessions.length) {
+      flush(true);
+      return;
+    }
+
+    // Show already-cached messages immediately before starting async delta IPC
+    if (timelineAllMessages.length > 0) {
+      sortTimelineMessages();
+      statusText = `已复用 ${timelineCacheHits} 会话，正在增量扫描 ${uncachedSessions.length} 个未缓存会话…`;
+      statusMeta = `已收集 ${timelineAllMessages.length} 条`;
+      renderTimeline();
+    }
+
+    // Pass 2 (async 4-way concurrent): fetch ONLY uncached delta sessions
+    let cursor = 0;
     const runWorker = async () => {
-      while (cursor < endIdx) {
+      while (cursor < uncachedSessions.length) {
         if (seq !== searchSeq) return;
-        const sess = timelineSessionsPool[cursor++];
+        const sess = uncachedSessions[cursor++];
         const { data, fromCache } = await loadSessionTranscriptData(sess.sessionId, sess.lastActivityAt);
         if (seq !== searchSeq) return;
         timelineScannedCount += 1;
         if (fromCache) timelineCacheHits += 1;
-
-        const prompts = getPromptsFromEntry(data, includeScheduledTriggers && sess.isScheduled);
-        const resolvedTaskName = sess.scheduledTaskName || data.detectedTaskName || sess.scheduledTaskId || "";
-
-        for (const p of prompts) {
-          const msgTs = p.ts || sess.lastActivityAt || 0;
-          if (sinceMs !== undefined && msgTs && msgTs < sinceMs) continue;
-          timelineAllMessages.push({
-            sessionId: sess.sessionId,
-            sessionTitle: sess.title,
-            project: sess.project,
-            projectColor: sess.projectColor,
-            isArchived: sess.isArchived,
-            isScheduled: sess.isScheduled,
-            isScheduledTrigger: Boolean(p.isScheduledTrigger),
-            scheduledTaskId: sess.scheduledTaskId,
-            scheduledTaskName: resolvedTaskName,
-            sessionLastActivityAt: sess.lastActivityAt,
-            msgTs,
-            text: p.text,
-            prompt: p,
-            searchHaystack: `${p.text} ${sess.title} ${resolvedTaskName} ${sess.project} ${sess.branch}`.toLowerCase(),
-          });
-        }
+        appendSessionTimelineMessages(sess, data, includeScheduledTriggers, sinceMs);
         flush(false);
       }
     };
 
     const workers = [];
-    for (let i = 0; i < Math.min(CONCURRENCY, Math.max(0, endIdx - startIdx)); i++) {
+    for (let i = 0; i < Math.min(CONCURRENCY, uncachedSessions.length); i++) {
       workers.push(runWorker());
     }
     await Promise.all(workers);
@@ -3033,20 +3150,27 @@ function activate(api) {
     const sinceMs = computeSinceMs(timeRange, now);
     const rangeLabel = TIME_RANGES.find((r) => r.id === timeRange)?.label || timeRange;
 
+    const hadPreviousMessages = timelineAllMessages.length > 0;
+    isSearching = true;
+    if (!hadPreviousMessages) {
+      statusText = `正在读取${rangeLabel}内的会话列表…`;
+      statusMeta = "消息历史";
+      renderTimeline();
+    } else {
+      statusText = `正在切换至${rangeLabel}…`;
+      updateStatusBar();
+    }
+
+    const allSessions = await refreshSessionIndex(false, includeArchived);
+    if (seq !== searchSeq) return;
+
     timelineAllMessages = [];
     timelineVisibleList = [];
-    timelineSessionsPool = [];
+    timelineNeedsSort = false;
     timelineScannedCount = 0;
     timelineCacheHits = 0;
     timelineDisplayLimit = TIMELINE_PAGE_MESSAGES;
     selectedIdx = 0;
-    isSearching = true;
-    statusText = `正在读取${rangeLabel}内的会话列表…`;
-    statusMeta = "消息历史";
-    renderTimeline();
-
-    const allSessions = await refreshSessionIndex(false, includeArchived);
-    if (seq !== searchSeq) return;
 
     timelineSessionsPool = allSessions.filter((s) => {
       if (!includeArchived && s.isArchived) return false;
@@ -3070,6 +3194,8 @@ function activate(api) {
         eligibleSessions: 0,
         scannedSessions: 0,
         cacheHits: 0,
+        reusedSessions: 0,
+        deltaScanned: 0,
         totalMessages: 0,
         filteredMessages: 0,
         elapsedMs: Math.round(performance.now() - t0),
@@ -3278,60 +3404,272 @@ function activate(api) {
       return;
     }
 
-    // Tier 1: Call native main-process searchSessions WITH real sinceMs pushdown
-    // (skip when scheduledMode === "only", since Claude's main process excludes automated scheduled runs)
+    // Tier 1: Incremental cross-window search with per-session coverage cache.
+    // - Shrinking / revisited window: 0 searchSessions IPC, ~1ms.
+    // - Small expansion (e.g. 2d -> 3d, <= 24 uncached delta sessions): direct delta transcript scan, 0 searchSessions IPC.
+    // - Cold or large expansion (e.g. cold 3d -> 7d): native worker with sinceMs pushdown + zero-flicker reuse of covered hits.
     const ls = getLocalSessionsBridge();
-    isSearching = true;
-    statusText = `正在扫描${rangeLabel}内的 ${inScopeSessions.length} 个会话…`;
-    statusMeta = scopeLabel;
-    updateStatusBar();
+    const lowerQuery = trimmed.toLowerCase();
+    const normalInScope = scheduledMode === "only"
+      ? []
+      : inScopeSessions.filter((s) => !s.isScheduled);
+    const inScopeById = new Map(inScopeSessions.map((s) => [s.sessionId, s]));
+    const wc = scheduledMode !== "only" ? getOrCreateWorkerCache(lowerQuery, includeArchived) : null;
+    const evalCache = getOrCreateQueryEvalCache(lowerQuery, scope, includeScheduledTriggers);
 
-    const searchOpts = {
-      limit: scope === "user-only" ? 150 : Math.max(MAX_RESULTS * 2, 80),
-      maxSessions: 200,
-      includeArchived,
+    let reusedSessions = 0;
+    let deltaScanned = 0;
+    let workerBypassed = false;
+    let reuseMode = "none";
+
+    const buildProvisionalHits = () => {
+      if (scope === "user-only") {
+        const prov = [];
+        for (const s of inScopeSessions) {
+          const ev = evalCache.bySid.get(s.sessionId);
+          if (ev && ev.lastActivityAt === s.lastActivityAt && ev.hitObj) {
+            prov.push(ev.hitObj);
+          }
+        }
+        prov.sort((a, b) => (b.userHits[0]?.ts || b.lastActivityAt || 0) - (a.userHits[0]?.ts || a.lastActivityAt || 0));
+        return prov.slice(0, MAX_RESULTS);
+      }
+      const provMap = new Map();
+      for (const s of titleMatches) {
+        provMap.set(s.sessionId, { ...s, matchKind: "title", snippet: "", snippetKind: "", userHits: [] });
+      }
+      if (wc) {
+        for (const [sid, h] of wc.hitsBySid.entries()) {
+          const meta = inScopeById.get(sid);
+          if (!meta) continue;
+          const existing = provMap.get(sid);
+          if (existing) {
+            existing.snippet = h.snippet;
+            existing.snippetKind = h.snippetKind || "worker";
+            existing.locatePrompt = h.locatePrompt || null;
+            existing.matchKind = "both";
+          } else {
+            provMap.set(sid, {
+              ...meta,
+              matchKind: "content",
+              snippet: h.snippet,
+              snippetKind: h.snippetKind || "worker",
+              locatePrompt: h.locatePrompt || null,
+              userHits: [],
+            });
+          }
+        }
+      }
+      for (const s of scheduledInScope) {
+        const ev = evalCache.bySid.get(s.sessionId);
+        if (ev && ev.lastActivityAt === s.lastActivityAt && ev.hitObj && !provMap.has(s.sessionId)) {
+          provMap.set(s.sessionId, ev.hitObj);
+        }
+      }
+      return [...provMap.values()]
+        .sort((a, b) => {
+          const scoreA = a.matchKind === "both" ? 2 : (a.matchKind === "title" ? 1 : 0);
+          const scoreB = b.matchKind === "both" ? 2 : (b.matchKind === "title" ? 1 : 0);
+          if (scoreA !== scoreB) return scoreB - scoreA;
+          return (b.lastActivityAt || 0) - (a.lastActivityAt || 0);
+        })
+        .slice(0, MAX_RESULTS);
     };
-    if (sinceMs !== undefined) searchOpts.sinceMs = sinceMs;
 
-    let workerHits = [];
-    if (scheduledMode !== "only" && ls?.searchSessions) {
-      try {
-        const raw = await ls.searchSessions(trimmed, searchOpts);
-        if (Array.isArray(raw)) workerHits = raw;
-      } catch {
-        workerHits = [];
+    if (scheduledMode === "only") {
+      workerBypassed = true;
+      reuseMode = "scheduled-only";
+      isSearching = true;
+      statusText = `正在扫描${rangeLabel}内的 ${scheduledInScope.length} 个定时任务…`;
+      statusMeta = scopeLabel;
+      updateStatusBar();
+    } else if (wc) {
+      let coveredNormalCount = 0;
+      let memoryCoveredCount = 0;
+      const remainingUncovered = [];
+
+      for (const s of normalInScope) {
+        if (wc.coveredBySid.get(s.sessionId) === s.lastActivityAt) {
+          coveredNormalCount += 1;
+          continue;
+        }
+        const cached = promptCache.get(s.sessionId);
+        if (cached && cached.lastActivityAt === s.lastActivityAt) {
+          touchPromptCache(s.sessionId, cached);
+          const matched = matchTranscriptDataForAll(cached, terms, false);
+          if (matched) {
+            wc.hitsBySid.set(s.sessionId, {
+              snippet: matched.snippet,
+              snippetKind: matched.snippetKind,
+              locatePrompt: matched.locatePrompt,
+              lastActivityAt: s.lastActivityAt,
+            });
+          } else {
+            wc.hitsBySid.delete(s.sessionId);
+          }
+          wc.coveredBySid.set(s.sessionId, s.lastActivityAt);
+          memoryCoveredCount += 1;
+        } else {
+          remainingUncovered.push(s);
+        }
+      }
+
+      reusedSessions = coveredNormalCount + memoryCoveredCount;
+
+      if (remainingUncovered.length === 0) {
+        workerBypassed = true;
+        reuseMode = "full-cache";
+      } else if (reusedSessions > 0 && remainingUncovered.length <= DELTA_DIRECT_SCAN_MAX) {
+        // Delta-band direct scan (e.g. 2d -> 3d): avoid re-reading entire window on disk!
+        workerBypassed = true;
+        reuseMode = "delta-direct";
+        deltaScanned = remainingUncovered.length;
+        isSearching = true;
+        const prov = buildProvisionalHits();
+        if (prov.length > 0) currentResults = prov;
+        statusText = `已复用 ${reusedSessions} 个会话，正在增量扫描 ${remainingUncovered.length} 个会话…`;
+        statusMeta = scopeLabel;
+        renderResults();
+
+        let dCursor = 0;
+        let dDone = 0;
+        const CONCURRENCY = 4;
+        const runDeltaWorker = async () => {
+          while (dCursor < remainingUncovered.length) {
+            if (seq !== searchSeq) return;
+            const sess = remainingUncovered[dCursor++];
+            const { data } = await loadSessionTranscriptData(sess.sessionId, sess.lastActivityAt);
+            if (seq !== searchSeq) return;
+            const matched = matchTranscriptDataForAll(data, terms, false);
+            if (matched) {
+              wc.hitsBySid.set(sess.sessionId, {
+                snippet: matched.snippet,
+                snippetKind: matched.snippetKind,
+                locatePrompt: matched.locatePrompt,
+                lastActivityAt: sess.lastActivityAt,
+              });
+            } else {
+              wc.hitsBySid.delete(sess.sessionId);
+            }
+            wc.coveredBySid.set(sess.sessionId, sess.lastActivityAt);
+            if (scope === "user-only") {
+              const prompts = getPromptsFromEntry(data, false);
+              const matchedPrompts = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+              const hitObj = matchedPrompts.length > 0
+                ? { ...sess, matchKind: "user", snippet: "", userHits: matchedPrompts }
+                : null;
+              evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj });
+            }
+            dDone += 1;
+            statusText = `已复用 ${reusedSessions} 个会话，增量扫描 ${dDone}/${remainingUncovered.length}…`;
+            updateStatusBar();
+          }
+        };
+        const dWorkers = [];
+        for (let i = 0; i < Math.min(CONCURRENCY, remainingUncovered.length); i++) {
+          dWorkers.push(runDeltaWorker());
+        }
+        await Promise.all(dWorkers);
+        if (seq !== searchSeq) return;
+      } else {
+        workerBypassed = false;
+        reuseMode = reusedSessions > 0 ? "partial-reuse" : "none";
+        deltaScanned = remainingUncovered.length;
+        isSearching = true;
+        if (reusedSessions > 0) {
+          const prov = buildProvisionalHits();
+          if (prov.length > 0) currentResults = prov;
+          statusText = `已复用 ${reusedSessions} 个会话，正在扩展扫描 ${rangeLabel}（新增 ${remainingUncovered.length} 个）…`;
+          statusMeta = scopeLabel;
+          renderResults();
+        } else {
+          statusText = `正在扫描${rangeLabel}内的 ${inScopeSessions.length} 个会话…`;
+          statusMeta = scopeLabel;
+          updateStatusBar();
+        }
+
+        const searchOpts = {
+          limit: scope === "user-only" ? 150 : Math.max(MAX_RESULTS * 2, 80),
+          maxSessions: Math.min(350, Math.max(200, normalInScope.length + 20)),
+          includeArchived,
+        };
+        if (sinceMs !== undefined) searchOpts.sinceMs = sinceMs;
+
+        let workerHits = [];
+        if (ls?.searchSessions) {
+          try {
+            const raw = await ls.searchSessions(trimmed, searchOpts);
+            if (Array.isArray(raw)) workerHits = raw;
+          } catch {
+            workerHits = [];
+          }
+        }
+        if (seq !== searchSeq) return;
+
+        const returnedIds = new Set();
+        for (const h of workerHits) {
+          if (!h || !h.sessionId) continue;
+          returnedIds.add(h.sessionId);
+          const meta = sessionsById.get(h.sessionId);
+          const ts = meta?.lastActivityAt || parseEpochMs(h.lastActivityAt);
+          wc.hitsBySid.set(h.sessionId, {
+            snippet: h.snippet || "",
+            snippetKind: "worker",
+            locatePrompt: null,
+            lastActivityAt: ts,
+          });
+        }
+
+        const isExhaustive = workerHits.length < searchOpts.limit && normalInScope.length < searchOpts.maxSessions;
+        if (isExhaustive) {
+          for (const s of normalInScope) {
+            wc.coveredBySid.set(s.sessionId, s.lastActivityAt);
+            if (!returnedIds.has(s.sessionId)) {
+              wc.hitsBySid.delete(s.sessionId);
+            }
+          }
+        } else {
+          for (const sid of returnedIds) {
+            const meta = sessionsById.get(sid);
+            if (meta && !meta.isScheduled) wc.coveredBySid.set(sid, meta.lastActivityAt);
+          }
+        }
       }
     }
-    if (seq !== searchSeq) return;
 
-    // Filter worker hits strictly by active time window, archive toggle & scheduledMode
+    // Collect worker/delta hits strictly within active time window, archive toggle & scheduledMode
     const filteredWorkerHits = [];
     const seenWorkerIds = new Set();
-    for (const h of workerHits) {
-      if (!h || !h.sessionId || seenWorkerIds.has(h.sessionId)) continue;
-      seenWorkerIds.add(h.sessionId);
-      const meta = sessionsById.get(h.sessionId) || {
-        sessionId: h.sessionId,
-        title: "未命名会话",
-        cwd: "",
-        branch: "",
-        project: "",
-        projectColor: "#94A3B8",
-        lastActivityAt: parseEpochMs(h.lastActivityAt),
-        isArchived: false,
-        isScheduled: false,
-        scheduledTaskId: "",
-        scheduledTaskName: "",
-      };
-      const ts = meta.lastActivityAt || parseEpochMs(h.lastActivityAt);
-      if (!includeArchived && meta.isArchived) continue;
-      if (!matchesScheduledMode(meta)) continue;
-      if (sinceMs !== undefined && ts && ts < sinceMs) continue;
-      filteredWorkerHits.push({
-        ...meta,
-        lastActivityAt: ts,
-        snippet: h.snippet || "",
-      });
+    if (wc && scheduledMode !== "only") {
+      for (const [sid, h] of wc.hitsBySid.entries()) {
+        if (!sid || seenWorkerIds.has(sid)) continue;
+        const meta = sessionsById.get(sid) || {
+          sessionId: sid,
+          title: "未命名会话",
+          cwd: "",
+          branch: "",
+          project: "",
+          projectColor: "#94A3B8",
+          lastActivityAt: h.lastActivityAt || 0,
+          isArchived: false,
+          isScheduled: false,
+          scheduledTaskId: "",
+          scheduledTaskName: "",
+        };
+        const ts = meta.lastActivityAt || h.lastActivityAt || 0;
+        if (!includeArchived && meta.isArchived) continue;
+        if (!matchesScheduledMode(meta)) continue;
+        if (sinceMs !== undefined && ts && ts < sinceMs) continue;
+        if (sinceMs !== undefined && !ts) continue;
+        seenWorkerIds.add(sid);
+        filteredWorkerHits.push({
+          ...meta,
+          lastActivityAt: ts,
+          snippet: h.snippet || "",
+          snippetKind: h.snippetKind || "worker",
+          locatePrompt: h.locatePrompt || null,
+        });
+      }
     }
 
     // Mode: ALL MESSAGES (user + assistant + scheduled-task transcripts bypassed by main process)
@@ -3344,16 +3682,65 @@ function activate(api) {
         const existing = merged.get(h.sessionId);
         if (existing) {
           existing.snippet = h.snippet;
+          existing.snippetKind = h.snippetKind || "worker";
+          existing.locatePrompt = h.locatePrompt || null;
           existing.matchKind = "both";
         } else {
-          merged.set(h.sessionId, { ...h, matchKind: "content", snippetKind: "worker", userHits: [] });
+          merged.set(h.sessionId, { ...h, matchKind: "content", userHits: [] });
         }
       }
 
-      // Supplement scheduled-task sessions directly via getTranscript + LRU cache
+      const mergeScheduledHit = (sess, matched) => {
+        if (!matched) return;
+        const taskName = sess.scheduledTaskName || matched.detectedTaskName || sess.scheduledTaskId || "";
+        const existing = merged.get(sess.sessionId);
+        if (existing) {
+          existing.snippet = matched.snippet;
+          existing.snippetKind = matched.snippetKind;
+          existing.locatePrompt = matched.locatePrompt || null;
+          if (taskName) existing.scheduledTaskName = taskName;
+          existing.matchKind = "both";
+        } else {
+          merged.set(sess.sessionId, {
+            ...sess,
+            scheduledTaskName: taskName,
+            matchKind: "content",
+            snippet: matched.snippet,
+            snippetKind: matched.snippetKind,
+            locatePrompt: matched.locatePrompt || null,
+            userHits: [],
+          });
+        }
+      };
+
+      // Supplement scheduled-task sessions: Pass 1 synchronous cache reuse, Pass 2 async delta
       const scheduledToScan = scheduledInScope.filter((s) => !seenWorkerIds.has(s.sessionId));
+      const uncachedScheduled = [];
       let scheduledScanned = 0;
       let cacheHits = 0;
+
+      for (const sess of scheduledToScan) {
+        const prevEval = evalCache.bySid.get(sess.sessionId);
+        if (prevEval && prevEval.lastActivityAt === sess.lastActivityAt) {
+          scheduledScanned += 1;
+          cacheHits += 1;
+          reusedSessions += 1;
+          if (prevEval.hitObj) mergeScheduledHit(sess, prevEval.hitObj);
+          continue;
+        }
+        const cached = promptCache.get(sess.sessionId);
+        if (cached && cached.lastActivityAt === sess.lastActivityAt) {
+          touchPromptCache(sess.sessionId, cached);
+          const matched = matchTranscriptDataForAll(cached, terms, true);
+          evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj: matched });
+          scheduledScanned += 1;
+          cacheHits += 1;
+          reusedSessions += 1;
+          if (matched) mergeScheduledHit(sess, matched);
+          continue;
+        }
+        uncachedScheduled.push(sess);
+      }
 
       const buildSortedAllList = () => [...merged.values()]
         .sort((a, b) => {
@@ -3364,61 +3751,35 @@ function activate(api) {
         })
         .slice(0, MAX_RESULTS);
 
-      if (scheduledToScan.length > 0) {
+      if (uncachedScheduled.length > 0) {
         currentResults = buildSortedAllList();
-        statusText = `正在补扫 ${scheduledToScan.length} 个定时任务正文…`;
+        statusText = `正在补扫 ${uncachedScheduled.length} 个定时任务正文…`;
         statusMeta = `全部消息`;
         scheduleRenderList();
 
         let sCursor = 0;
         const CONCURRENCY = 4;
         const runSchedWorker = async () => {
-          while (sCursor < scheduledToScan.length) {
+          while (sCursor < uncachedScheduled.length) {
             if (seq !== searchSeq) return;
-            const sess = scheduledToScan[sCursor++];
+            const sess = uncachedScheduled[sCursor++];
             const { data, fromCache } = await loadSessionTranscriptData(sess.sessionId, sess.lastActivityAt);
             if (seq !== searchSeq) return;
             scheduledScanned += 1;
+            deltaScanned += 1;
             if (fromCache) cacheHits += 1;
 
-            const prompts = getPromptsFromEntry(data, true);
-            const matchedPrompt = [...prompts].reverse().find((p) => matchesTerms(p.text, terms)) || null;
-            const matchedAssistant = !matchedPrompt
-              ? ([...(data.assistantMsgs || [])].reverse().find((a) => matchesTerms(a.text, terms)) || null)
-              : null;
+            const matched = matchTranscriptDataForAll(data, terms, true);
+            evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj: matched });
+            if (matched) mergeScheduledHit(sess, matched);
 
-            if (matchedPrompt || matchedAssistant) {
-              const snippet = matchedPrompt ? matchedPrompt.text : matchedAssistant.text;
-              const snippetKind = matchedPrompt
-                ? (matchedPrompt.isScheduledTrigger ? "trigger" : "user")
-                : "assistant";
-              const taskName = sess.scheduledTaskName || data.detectedTaskName || sess.scheduledTaskId || "";
-              const existing = merged.get(sess.sessionId);
-              if (existing) {
-                existing.snippet = snippet;
-                existing.snippetKind = snippetKind;
-                existing.locatePrompt = matchedPrompt || null;
-                if (taskName) existing.scheduledTaskName = taskName;
-                existing.matchKind = "both";
-              } else {
-                merged.set(sess.sessionId, {
-                  ...sess,
-                  scheduledTaskName: taskName,
-                  matchKind: "content",
-                  snippet,
-                  snippetKind,
-                  locatePrompt: matchedPrompt || null,
-                  userHits: [],
-                });
-              }
-            }
             currentResults = buildSortedAllList();
             statusText = `正在补扫定时任务 ${scheduledScanned}/${scheduledToScan.length} · 已命中 ${merged.size} 个会话…`;
             scheduleRenderList();
           }
         };
         const workers = [];
-        for (let i = 0; i < Math.min(CONCURRENCY, scheduledToScan.length); i++) {
+        for (let i = 0; i < Math.min(CONCURRENCY, uncachedScheduled.length); i++) {
           workers.push(runSchedWorker());
         }
         await Promise.all(workers);
@@ -3430,9 +3791,17 @@ function activate(api) {
       selectedIdx = 0;
       currentResults = list;
       const elapsed = Math.round(performance.now() - t0);
-      const schedNote = scheduledScanned > 0 ? ` · 含定时补扫 ${scheduledScanned}` : "";
+      const schedNote = scheduledScanned > 0 ? ` · 含定时 ${scheduledScanned}` : "";
       statusText = `共命中 ${list.length} 个会话（${rangeLabel} · 全部消息${schedNote}）`;
-      statusMeta = `${elapsed}ms${scheduledScanned > 0 ? ` · 缓存 ${cacheHits}/${scheduledScanned}` : " · 后端 sinceMs"}`;
+      if (reuseMode === "full-cache" && uncachedScheduled.length === 0) {
+        statusMeta = `${elapsed}ms · 命中缓存复用`;
+      } else if (reuseMode === "delta-direct") {
+        statusMeta = `${elapsed}ms · 复用 ${reusedSessions} / 增量 ${deltaScanned}`;
+      } else if (scheduledScanned > 0) {
+        statusMeta = `${elapsed}ms · 缓存 ${cacheHits}/${scheduledScanned}`;
+      } else {
+        statusMeta = `${elapsed}ms · 后端 sinceMs`;
+      }
       lastSearchStats = {
         query: trimmed,
         scope,
@@ -3444,6 +3813,10 @@ function activate(api) {
         scheduledScanned,
         refinedCount: scheduledScanned,
         cacheHits,
+        reusedSessions,
+        deltaScanned,
+        workerBypassed,
+        reuseMode,
         resultCount: list.length,
         elapsedMs: elapsed,
       };
@@ -3451,8 +3824,7 @@ function activate(api) {
       return;
     }
 
-    // Tier 2: USER-ONLY streaming refinement (4-way concurrent IPC + LRU cache)
-    // Always include scheduledInScope candidates when scheduledMode !== "exclude" since main process skips them.
+    // Tier 2: USER-ONLY refinement — Pass 1 synchronous reuse (evalCache + promptCache), Pass 2 async delta
     const candidateMap = new Map();
     for (const h of filteredWorkerHits) candidateMap.set(h.sessionId, h);
     for (const s of titleMatches) {
@@ -3469,7 +3841,7 @@ function activate(api) {
       currentResults = [];
       const elapsed = Math.round(performance.now() - t0);
       statusText = `${rangeLabel}未命中包含「${trimmed}」的用户消息`;
-      statusMeta = `${elapsed}ms`;
+      statusMeta = workerBypassed ? `${elapsed}ms · 复用缓存` : `${elapsed}ms`;
       lastSearchStats = {
         query: trimmed,
         scope,
@@ -3481,6 +3853,10 @@ function activate(api) {
         scheduledScanned: 0,
         refinedCount: 0,
         cacheHits: 0,
+        reusedSessions,
+        deltaScanned,
+        workerBypassed,
+        reuseMode,
         resultCount: 0,
         elapsedMs: elapsed,
       };
@@ -3490,26 +3866,71 @@ function activate(api) {
 
     const totalCandidates = candidates.length;
     const confirmed = [];
+    const uncachedCandidates = [];
     let refinedCount = 0;
     let scheduledScanned = 0;
     let cacheHits = 0;
-    let cursor = 0;
-    const CONCURRENCY = 4;
+    let evalReusedCount = 0;
 
-    const flushProgress = (done = false) => {
-      if (seq !== searchSeq) return;
+    // Pass 1 (synchronous): reuse already-evaluated sessions and warm promptCache entries
+    for (const cand of candidates) {
+      const prevEval = evalCache.bySid.get(cand.sessionId);
+      if (prevEval && prevEval.lastActivityAt === cand.lastActivityAt) {
+        refinedCount += 1;
+        cacheHits += 1;
+        evalReusedCount += 1;
+        if (cand.isScheduled) scheduledScanned += 1;
+        if (prevEval.hitObj) confirmed.push(prevEval.hitObj);
+        continue;
+      }
+      const cached = promptCache.get(cand.sessionId);
+      if (cached && cached.lastActivityAt === cand.lastActivityAt) {
+        touchPromptCache(cand.sessionId, cached);
+        refinedCount += 1;
+        cacheHits += 1;
+        if (cand.isScheduled) scheduledScanned += 1;
+        const prompts = getPromptsFromEntry(cached, includeScheduledTriggers && cand.isScheduled);
+        const matchedPrompts = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+        const hitObj = matchedPrompts.length > 0
+          ? {
+            ...cand,
+            scheduledTaskName: cand.scheduledTaskName || cached.detectedTaskName || cand.scheduledTaskId || "",
+            matchKind: "user",
+            snippet: "",
+            userHits: matchedPrompts,
+          }
+          : null;
+        evalCache.bySid.set(cand.sessionId, { lastActivityAt: cand.lastActivityAt, hitObj });
+        if (hitObj) confirmed.push(hitObj);
+        continue;
+      }
+      uncachedCandidates.push(cand);
+    }
+
+    const sortConfirmed = () => {
       confirmed.sort((a, b) => {
         const tsA = a.userHits[0]?.ts || a.lastActivityAt || 0;
         const tsB = b.userHits[0]?.ts || b.lastActivityAt || 0;
         return tsB - tsA;
       });
       currentResults = confirmed.slice(0, MAX_RESULTS);
+    };
+
+    const flushProgress = (done = false) => {
+      if (seq !== searchSeq) return;
+      sortConfirmed();
       const elapsed = Math.round(performance.now() - t0);
       if (done) {
         isSearching = false;
         const totalMsgHits = confirmed.reduce((acc, it) => acc + it.userHits.length, 0);
         statusText = `命中 ${confirmed.length} 个会话 / ${totalMsgHits} 条消息（已过滤 ${totalCandidates - confirmed.length} 个仅 AI 回复命中）`;
-        statusMeta = `${elapsed}ms · 缓存 ${cacheHits}/${totalCandidates}`;
+        if (workerBypassed && uncachedCandidates.length === 0 && deltaScanned === 0) {
+          statusMeta = `${elapsed}ms · 全量复用 ${Math.max(reusedSessions, cacheHits)}`;
+        } else if (reuseMode === "delta-direct") {
+          statusMeta = `${elapsed}ms · 复用 ${reusedSessions} / 增量 ${deltaScanned}`;
+        } else {
+          statusMeta = `${elapsed}ms · 缓存 ${cacheHits}/${totalCandidates}`;
+        }
         lastSearchStats = {
           query: trimmed,
           scope,
@@ -3521,6 +3942,10 @@ function activate(api) {
           scheduledScanned,
           refinedCount,
           cacheHits,
+          reusedSessions: Math.max(reusedSessions, evalReusedCount),
+          deltaScanned: deltaScanned + uncachedCandidates.length,
+          workerBypassed,
+          reuseMode,
           resultCount: currentResults.length,
           elapsedMs: elapsed,
         };
@@ -3532,10 +3957,25 @@ function activate(api) {
       }
     };
 
+    if (!uncachedCandidates.length) {
+      flushProgress(true);
+      return;
+    }
+
+    // Show already-confirmed cached hits immediately while fetching uncached candidates
+    if (confirmed.length > 0) {
+      sortConfirmed();
+      statusText = `已复用 ${cacheHits} 会话，正在增量精筛 ${uncachedCandidates.length} 个会话…`;
+      statusMeta = `已命中 ${confirmed.length} 个会话`;
+      renderResults();
+    }
+
+    let cursor = 0;
+    const CONCURRENCY = 4;
     const runWorker = async () => {
-      while (cursor < totalCandidates) {
+      while (cursor < uncachedCandidates.length) {
         if (seq !== searchSeq) return;
-        const cand = candidates[cursor++];
+        const cand = uncachedCandidates[cursor++];
         const { data, fromCache } = await loadSessionTranscriptData(cand.sessionId, cand.lastActivityAt);
         if (seq !== searchSeq) return;
         refinedCount += 1;
@@ -3544,22 +3984,23 @@ function activate(api) {
 
         const prompts = getPromptsFromEntry(data, includeScheduledTriggers && cand.isScheduled);
         const matchedPrompts = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
-        if (matchedPrompts.length > 0) {
-          const resolvedTaskName = cand.scheduledTaskName || data.detectedTaskName || cand.scheduledTaskId || "";
-          confirmed.push({
+        const hitObj = matchedPrompts.length > 0
+          ? {
             ...cand,
-            scheduledTaskName: resolvedTaskName,
+            scheduledTaskName: cand.scheduledTaskName || data.detectedTaskName || cand.scheduledTaskId || "",
             matchKind: "user",
             snippet: "",
             userHits: matchedPrompts,
-          });
-        }
+          }
+          : null;
+        evalCache.bySid.set(cand.sessionId, { lastActivityAt: cand.lastActivityAt, hitObj });
+        if (hitObj) confirmed.push(hitObj);
         flushProgress(false);
       }
     };
 
     const workers = [];
-    for (let i = 0; i < Math.min(CONCURRENCY, totalCandidates); i++) {
+    for (let i = 0; i < Math.min(CONCURRENCY, uncachedCandidates.length); i++) {
       workers.push(runWorker());
     }
     await Promise.all(workers);
@@ -3957,6 +4398,8 @@ function activate(api) {
       overrideCmdK: OVERRIDE_CMD_K,
       hasSidebarEntry: Boolean(entryEl && entryEl.isConnected),
       cachedSessions: promptCache.size,
+      workerCacheEntries: workerSearchCache.size,
+      queryEvalCacheEntries: queryEvalCache.size,
       indexedSessions: sessionsList.length,
       scheduledSessions: sessionsList.filter((s) => s.isScheduled).length,
       lastSearchStats: { ...lastSearchStats },
@@ -3977,6 +4420,8 @@ function activate(api) {
     if (entryEl) entryEl.remove();
     rootEl.remove();
     promptCache.clear();
+    workerSearchCache.clear();
+    queryEvalCache.clear();
     if (window.__cdmSmartSearchDebug) delete window.__cdmSmartSearchDebug;
   });
 }
