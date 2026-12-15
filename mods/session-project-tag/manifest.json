@@ -1,8 +1,8 @@
 {
   "id": "session-project-tag",
   "name": "会话项目标签 (Session Project Tag)",
-  "version": "1.0.1",
-  "description": "Displays a colored project tag directly before the session title in the top header bar so you always know which project you are working in, synced with Color Tabs colors and supporting split panes.",
+  "version": "1.1.0",
+  "description": "Displays a colored project tag and quick-locate button in the top header bar so you always know which project you are in and can jump the left sidebar straight to the current conversation with a 2s highlight flash.",
   "author": "hangvlog",
   "icon": { "symbol": "tag.fill", "color": "#38BDF8" },
   "main": "main.js",
@@ -74,6 +74,13 @@
         { "value": "none", "label": "仅展示（无点击动作）" }
       ],
       "default": "reveal"
+    },
+    {
+      "key": "showLocateButton",
+      "type": "toggle",
+      "label": "Show quick-locate button",
+      "description": "Adds a compact locate button in the top header bar to scroll the left sidebar straight to the current conversation with a 2-second slow highlight flash.",
+      "default": true
     },
     {
       "key": "showBranch",

@@ -18,6 +18,7 @@ function activate(api) {
   const CLICK_ACTION = ["reveal", "copy-path", "none"].includes(api.settings.clickAction)
     ? api.settings.clickAction
     : "reveal";
+  const SHOW_LOCATE_BUTTON = api.settings.showLocateButton !== false;
   const SHOW_BRANCH = api.settings.showBranch === true;
   const SHOW_SCRATCH_TAG = api.settings.showScratchTag !== false;
 
@@ -36,6 +37,12 @@ function activate(api) {
 
   const FOLDER_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M2 4.3A1.3 1.3 0 0 1 3.3 3h2.85c.35 0 .68.14.92.39l.86.88c.24.25.57.39.92.39h3.85A1.3 1.3 0 0 1 14 5.96v5.74A1.3 1.3 0 0 1 12.7 13H3.3A1.3 1.3 0 0 1 2 11.7V4.3Z"/>'
+    + "</svg>";
+
+  const LOCATE_SVG = '<svg viewBox="0 0 24 24" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<circle cx="12" cy="12" r="7"/>'
+    + '<circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>'
+    + '<path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>'
     + "</svg>";
 
   api.css(`
@@ -188,6 +195,79 @@ function activate(api) {
       margin-inline-end: 1px;
     }
 
+    /* Quick-locate current conversation button in the top header bar */
+    [data-spt-locate] {
+      all: unset;
+      box-sizing: border-box;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3.5px;
+      flex: 0 0 auto;
+      height: 21px;
+      padding: 0 6.5px;
+      margin-inline-end: 5px;
+      border-radius: 6px;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", system-ui, sans-serif;
+      font-size: 11px;
+      font-weight: 550;
+      line-height: 1;
+      white-space: nowrap;
+      vertical-align: middle;
+      user-select: none;
+      -webkit-user-select: none;
+      app-region: no-drag;
+      -webkit-app-region: no-drag;
+      cursor: pointer;
+      --spt-color: #38BDF8;
+      color: color-mix(in srgb, #F3F2EE 80%, transparent);
+      background: color-mix(in srgb, #F3F2EE 7%, transparent);
+      border: 1px solid color-mix(in srgb, #F3F2EE 15%, transparent);
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 90ms ease, box-shadow 140ms ease;
+    }
+    [data-spt-locate][data-spt-theme="light"] {
+      color: color-mix(in srgb, #1E1D1A 78%, transparent);
+      background: color-mix(in srgb, #1E1D1A 5%, transparent);
+      border-color: color-mix(in srgb, #1E1D1A 15%, transparent);
+    }
+    [data-spt-locate]:hover {
+      color: color-mix(in oklab, var(--spt-color) 82%, #F3F2EE);
+      background: color-mix(in srgb, var(--spt-color) 18%, transparent);
+      border-color: color-mix(in srgb, var(--spt-color) 46%, transparent);
+    }
+    [data-spt-locate][data-spt-theme="light"]:hover {
+      color: color-mix(in oklab, var(--spt-color) 82%, #1E1D1A);
+      background: color-mix(in srgb, var(--spt-color) 14%, transparent);
+      border-color: color-mix(in srgb, var(--spt-color) 44%, transparent);
+    }
+    [data-spt-locate]:active {
+      transform: scale(0.96);
+    }
+    [data-spt-locate][data-spt-locating="1"] {
+      color: color-mix(in oklab, var(--spt-color) 88%, #FFFFFF);
+      background: color-mix(in srgb, var(--spt-color) 26%, transparent);
+      border-color: color-mix(in srgb, var(--spt-color) 68%, transparent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--spt-color) 26%, transparent);
+    }
+    [data-spt-locate][data-spt-theme="light"][data-spt-locating="1"] {
+      color: color-mix(in oklab, var(--spt-color) 88%, #1E1D1A);
+    }
+    [data-spt-locate][data-spt-miss="1"] {
+      opacity: 0.65;
+    }
+    [data-spt-locate] .spt-loc-ico {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    [data-spt-locate] .spt-loc-label {
+      all: unset;
+      font: inherit;
+      color: inherit;
+    }
+
     /* Brief pulse when clicking the tag to locate the project in the left sidebar */
     [data-spt-sidebar-flash="1"] {
       outline: 2px solid var(--spt-flash-color, #38BDF8) !important;
@@ -198,6 +278,46 @@ function activate(api) {
     @keyframes spt-sidebar-pulse {
       0%   { box-shadow: 0 0 0 3px color-mix(in srgb, var(--spt-flash-color, #38BDF8) 45%, transparent); }
       100% { box-shadow: 0 0 0 0 transparent; }
+    }
+
+    /* Dedicated overlay layer so the 2s slow highlight flash renders cleanly above
+       session-status-glow's !important row tint/box-shadow and running animations. */
+    [data-spt-row-flash="1"] {
+      position: relative !important;
+      z-index: 4;
+    }
+    [data-spt-flash-layer] {
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 8;
+      border: 1.5px solid var(--spt-flash-color, #38BDF8);
+      background: color-mix(in srgb, var(--spt-flash-color, #38BDF8) 30%, transparent);
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--spt-flash-color, #38BDF8) 58%, transparent),
+        0 0 18px color-mix(in srgb, var(--spt-flash-color, #38BDF8) 54%, transparent),
+        inset 0 0 12px color-mix(in srgb, var(--spt-flash-color, #38BDF8) 26%, transparent);
+      opacity: 0;
+      will-change: opacity, box-shadow;
+      animation: spt-row-slow-flash 2s ease-in-out 1 forwards;
+    }
+    @keyframes spt-row-slow-flash {
+      0%   { opacity: 0; }
+      18%  { opacity: 1; }
+      46%  { opacity: 0.24; }
+      72%  { opacity: 0.96; }
+      100% { opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      [data-spt-flash-layer] {
+        animation: spt-row-slow-flash-reduced 2s ease-out 1 forwards;
+      }
+      @keyframes spt-row-slow-flash-reduced {
+        0%   { opacity: 0.92; }
+        75%  { opacity: 0.78; }
+        100% { opacity: 0; }
+      }
     }
   `);
 
@@ -828,9 +948,218 @@ function activate(api) {
     };
   }
 
-  // ---- Click interactions (reveal in sidebar / copy cwd) ----
+  // ---- Click interactions (reveal project / locate current conversation / copy cwd) ----
   const flashTimers = new WeakMap();
+  const rowFlashTimers = new WeakMap();
+  const locateBtnTimers = new WeakMap();
   const copiedTimers = new WeakMap();
+  const ROW_FLASH_MS = 2000;
+
+  function pickFlashColor(info) {
+    const c = (info?.projectColor || "").trim();
+    if (!c) return "#38BDF8";
+    const lower = c.toLowerCase();
+    if (lower === NEUTRAL_COLOR.toLowerCase() || lower === CT_DEFAULT_GRAY) return "#38BDF8";
+    return c;
+  }
+
+  function scrollRowIntoSidebarCenter(target) {
+    if (!target || !target.isConnected) return;
+    const scroller = target.closest(".dframe-nav-scroll");
+    if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+      const scRect = scroller.getBoundingClientRect();
+      const tRect = target.getBoundingClientRect();
+      const summary = scroller.querySelector(":scope > [data-ssg-summary]");
+      const topInset = summary && !summary.hidden ? summary.getBoundingClientRect().height : 0;
+      const usableH = Math.max(40, scRect.height - topInset);
+      const desiredY = scRect.top + topInset + (usableH - tRect.height) / 2;
+      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const nextTop = Math.max(0, Math.min(maxTop, Math.round(scroller.scrollTop + (tRect.top - desiredY))));
+      if (typeof scroller.scrollTo === "function") {
+        scroller.scrollTo({ top: nextTop, behavior: "smooth" });
+      } else {
+        scroller.scrollTop = nextTop;
+      }
+      return;
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function flashConversationRow(target, color) {
+    if (!target || !target.isConnected) return;
+    const prev = rowFlashTimers.get(target);
+    if (prev) clearTimeout(prev);
+
+    for (const old of target.querySelectorAll(":scope > [data-spt-flash-layer]")) {
+      old.remove();
+    }
+    target.style.setProperty("--spt-flash-color", color || "#38BDF8");
+    target.setAttribute("data-spt-row-flash", "1");
+
+    const layer = document.createElement("span");
+    layer.setAttribute("data-spt-flash-layer", "1");
+    layer.setAttribute("aria-hidden", "true");
+    target.appendChild(layer);
+
+    rowFlashTimers.set(target, setTimeout(() => {
+      layer.remove();
+      if (!target.querySelector(":scope > [data-spt-flash-layer]")) {
+        target.removeAttribute("data-spt-row-flash");
+        target.style.removeProperty("--spt-flash-color");
+      }
+      rowFlashTimers.delete(target);
+    }, ROW_FLASH_MS + 80));
+  }
+
+  function feedbackLocateButton(btn, ok) {
+    if (!btn || !btn.isConnected) return;
+    const prev = locateBtnTimers.get(btn);
+    if (prev) clearTimeout(prev);
+    const lbl = btn.querySelector(".spt-loc-label");
+    if (ok) {
+      btn.removeAttribute("data-spt-miss");
+      btn.setAttribute("data-spt-locating", "1");
+      if (lbl && lbl.textContent !== "定位") lbl.textContent = "定位";
+      locateBtnTimers.set(btn, setTimeout(() => {
+        btn.removeAttribute("data-spt-locating");
+        locateBtnTimers.delete(btn);
+      }, 750));
+    } else {
+      btn.removeAttribute("data-spt-locating");
+      btn.setAttribute("data-spt-miss", "1");
+      if (lbl) lbl.textContent = "未在列表";
+      locateBtnTimers.set(btn, setTimeout(() => {
+        btn.removeAttribute("data-spt-miss");
+        if (lbl && btn.isConnected) lbl.textContent = "定位";
+        locateBtnTimers.delete(btn);
+      }, 1300));
+    }
+  }
+
+  function ensureSidebarExpanded() {
+    const sb = document.querySelector(".dframe-sidebar");
+    if (sb && sb.getBoundingClientRect().width >= 40) return false;
+    const toggle = document.querySelector(
+      '[data-testid="sidebar-toggle"], [data-testid="toggle-sidebar"], button[aria-label*="Show sidebar" i], button[aria-label*="Open sidebar" i], button[aria-label*="Toggle sidebar" i], button[aria-label*="展开侧边栏"], button[aria-label*="侧边栏"]'
+    );
+    if (toggle instanceof HTMLElement) {
+      toggle.click();
+      return true;
+    }
+    return false;
+  }
+
+  function revealRowAndFlash(row, flashColor) {
+    if (!row || !row.isConnected) return false;
+    let expandedSection = false;
+    const section = row.closest("[data-group-section]");
+    if (section) {
+      const toggle = section.querySelector("[data-group-toggle]");
+      if (toggle && toggle.getAttribute("aria-expanded") === "false") {
+        toggle.click();
+        expandedSection = true;
+      }
+      if (section.hasAttribute("data-ct-section") && !section.hasAttribute("data-ct-expanded")) {
+        const more = section.querySelector("[data-ct-more]");
+        if (more && getComputedStyle(row).display === "none") {
+          more.click();
+          expandedSection = true;
+        }
+      }
+    }
+
+    const doScrollAndFlash = () => {
+      const liveRow = row.isConnected ? row : null;
+      if (!liveRow) return;
+      const target = liveRow.matches("[data-row]") ? liveRow : (liveRow.querySelector(":scope > [data-row]") ?? liveRow);
+      scrollRowIntoSidebarCenter(target);
+      flashConversationRow(target, flashColor);
+    };
+
+    if (expandedSection) {
+      requestAnimationFrame(() => requestAnimationFrame(doScrollAndFlash));
+    } else {
+      requestAnimationFrame(doScrollAndFlash);
+    }
+    return true;
+  }
+
+  function locateSessionInSidebar(sid, info, triggerBtn = null) {
+    if (!sid) {
+      feedbackLocateButton(triggerBtn, false);
+      return false;
+    }
+    const flashColor = pickFlashColor(info);
+
+    const runLocate = (attempt = 0) => {
+      // 1. If Recent Sessions inline view is open, locate directly inside its visible flat list
+      const navScroll = document.querySelector(".dframe-nav-scroll");
+      if (navScroll && navScroll.getAttribute("data-rs-inline-open") === "1") {
+        const detail = { sessionId: sid, color: flashColor, durationMs: ROW_FLASH_MS, handled: false };
+        window.dispatchEvent(new CustomEvent("cdm:locate-session", { detail }));
+        if (detail.handled) {
+          feedbackLocateButton(triggerBtn, true);
+          return true;
+        }
+        const rsRow = [...document.querySelectorAll("[data-rs-panel] button.rs-row[data-rs-key]")]
+          .find((b) => sessionIdOfKey(b.getAttribute("data-rs-key") || "") === sid);
+        if (rsRow) {
+          scrollRowIntoSidebarCenter(rsRow);
+          flashConversationRow(rsRow, flashColor);
+          feedbackLocateButton(triggerBtn, true);
+          return true;
+        }
+      }
+
+      // 2. Normal left sidebar list: locate exact session row
+      const row = findSidebarRowBySid(sid);
+      if (row) {
+        revealRowAndFlash(row, flashColor);
+        feedbackLocateButton(triggerBtn, true);
+        return true;
+      }
+
+      // 3. Row not rendered yet (e.g. collapsed group or behind native "Show more"): expand its section and retry
+      if (attempt === 0) {
+        const sec = (info?.sectionEl && info.sectionEl.isConnected ? info.sectionEl : null)
+          || (info?.project ? findSectionByProjectName(info.project) : null);
+        let nudged = false;
+        if (sec) {
+          const toggle = sec.querySelector("[data-group-toggle]");
+          if (toggle && toggle.getAttribute("aria-expanded") === "false") {
+            toggle.click();
+            nudged = true;
+          }
+          const ctMore = sec.querySelector("[data-ct-more]");
+          if (ctMore && !sec.hasAttribute("data-ct-expanded")) {
+            ctMore.click();
+            nudged = true;
+          }
+          const nativeMore = sec.querySelector('[data-row-key^="label:showmore:"] button, [data-row-key^="label:showmore:"]');
+          if (nativeMore instanceof HTMLElement) {
+            nativeMore.click();
+            nudged = true;
+          }
+        }
+        if (nudged) {
+          setTimeout(() => runLocate(1), 110);
+          return true;
+        }
+      } else if (attempt === 1) {
+        setTimeout(() => runLocate(2), 160);
+        return true;
+      }
+
+      feedbackLocateButton(triggerBtn, false);
+      return false;
+    };
+
+    if (ensureSidebarExpanded()) {
+      setTimeout(() => runLocate(0), 180);
+      return true;
+    }
+    return runLocate(0);
+  }
 
   function revealProjectInSidebar(info) {
     const sec = (info.sectionEl && info.sectionEl.isConnected ? info.sectionEl : null)
@@ -883,8 +1212,36 @@ function activate(api) {
     }, 1100));
   }
 
-  // ---- Tag DOM management ----
+  // ---- Tag & Quick-Locate DOM management ----
   const tagInfoMap = new WeakMap(); // tagEl -> resolved info
+  const locateInfoMap = new WeakMap(); // locateBtn -> { sessionId, info }
+
+  function createLocateButton() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("data-spt-locate", "1");
+
+    const ico = document.createElement("span");
+    ico.className = "spt-loc-ico";
+    ico.setAttribute("aria-hidden", "true");
+    ico.innerHTML = LOCATE_SVG;
+    btn.appendChild(ico);
+
+    const lbl = document.createElement("code");
+    lbl.className = "spt-loc-label";
+    lbl.textContent = "定位";
+    btn.appendChild(lbl);
+
+    btn.addEventListener("mousedown", (e) => e.stopPropagation());
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const entry = locateInfoMap.get(btn);
+      if (!entry) return;
+      locateSessionInSidebar(entry.sessionId, entry.info, btn);
+    });
+    return btn;
+  }
 
   function createTagElement() {
     const el = document.createElement(CLICK_ACTION === "none" ? "span" : "button");
@@ -962,7 +1319,7 @@ function activate(api) {
     // Insert right before the direct child of [data-title-lead] that holds the title text,
     // so any leading [data-origin-box] icon stays on the far left and React siblings remain untouched.
     for (const child of leadEl.children) {
-      if (child.hasAttribute("data-spt-tag")) continue;
+      if (child.hasAttribute("data-spt-tag") || child.hasAttribute("data-spt-locate")) continue;
       if (child.hasAttribute("data-origin-box")) continue;
       if (child.getAttribute("role") === "status" && /\bsr-only\b/.test(child.className || "")) continue;
       if (
@@ -982,10 +1339,12 @@ function activate(api) {
   }
 
   function syncTitleLead(leadEl, visibleLeadCount, urlSid, selectedSid, ctColors, theme) {
-    const existing = leadEl.querySelector(":scope > [data-spt-tag]");
+    const existingTag = leadEl.querySelector(":scope > [data-spt-tag]");
+    const existingLoc = leadEl.querySelector(":scope > [data-spt-locate]");
 
     if (!isLeadVisible(leadEl)) {
-      if (existing) existing.remove();
+      if (existingTag) existingTag.remove();
+      if (existingLoc) existingLoc.remove();
       return null;
     }
 
@@ -1005,58 +1364,86 @@ function activate(api) {
 
     // Do not mount on blank landing/start screens without a real session
     if (!sid || !hasTitleNode) {
-      if (existing) existing.remove();
+      if (existingTag) existingTag.remove();
+      if (existingLoc) existingLoc.remove();
       return null;
     }
 
     const info = resolveProjectForSession(sid, tbInfo, ctColors);
-    if (!info.project) {
-      if (existing) existing.remove();
-      return null;
-    }
-
-    const tagEl = existing || createTagElement();
     const anchor = findTitleAnchor(leadEl);
-    if (tagEl.parentElement !== leadEl || (anchor && tagEl.nextElementSibling !== anchor)) {
-      leadEl.insertBefore(tagEl, anchor || leadEl.firstChild);
-    }
 
-    tagInfoMap.set(tagEl, { ...info, sessionId: sid });
+    // Mount or update project tag right before the title
+    let tagEl = null;
+    if (info.project) {
+      tagEl = existingTag || createTagElement();
+      if (tagEl.parentElement !== leadEl || (anchor && tagEl.nextElementSibling !== anchor)) {
+        leadEl.insertBefore(tagEl, anchor || leadEl.firstChild);
+      }
 
-    const useNeutral = COLOR_MODE === "neutral" || info.isScratch;
-    const effectiveColor = useNeutral ? NEUTRAL_COLOR : (info.projectColor || NEUTRAL_COLOR);
-    const lightBg = TAG_STYLE === "solid" && !useNeutral && isLightHex(effectiveColor) ? "1" : "0";
-    const branchText = SHOW_BRANCH && info.branch ? info.branch : "";
-    const sig = `${sid}|${info.project}|${effectiveColor}|${useNeutral ? 1 : 0}|${lightBg}|${theme}|${branchText}|${info.cwd}`;
+      tagInfoMap.set(tagEl, { ...info, sessionId: sid });
 
-    if (tagEl.dataset.sptSig !== sig) {
-      tagEl.dataset.sptSig = sig;
-      tagEl.dataset.sptProject = info.project;
-      tagEl.dataset.sptSession = sid;
-      tagEl.dataset.sptSource = info.source;
-      tagEl.setAttribute("data-spt-theme", theme);
-      tagEl.setAttribute("data-spt-neutral", useNeutral ? "1" : "0");
-      tagEl.setAttribute("data-spt-light-bg", lightBg);
-      tagEl.style.setProperty("--spt-color", effectiveColor);
-      tagEl.title = buildTooltip(info);
-      tagEl.setAttribute("aria-label", `所属项目：${info.project}`);
+      const useNeutral = COLOR_MODE === "neutral" || info.isScratch;
+      const effectiveColor = useNeutral ? NEUTRAL_COLOR : (info.projectColor || NEUTRAL_COLOR);
+      const lightBg = TAG_STYLE === "solid" && !useNeutral && isLightHex(effectiveColor) ? "1" : "0";
+      const branchText = SHOW_BRANCH && info.branch ? info.branch : "";
+      const sig = `${sid}|${info.project}|${effectiveColor}|${useNeutral ? 1 : 0}|${lightBg}|${theme}|${branchText}|${info.cwd}`;
 
-      if (!tagEl.hasAttribute("data-spt-copied")) {
-        const nameEl = tagEl.querySelector(".spt-name");
-        if (nameEl && nameEl.textContent !== info.project) {
-          nameEl.textContent = info.project;
+      if (tagEl.dataset.sptSig !== sig) {
+        tagEl.dataset.sptSig = sig;
+        tagEl.dataset.sptProject = info.project;
+        tagEl.dataset.sptSession = sid;
+        tagEl.dataset.sptSource = info.source;
+        tagEl.setAttribute("data-spt-theme", theme);
+        tagEl.setAttribute("data-spt-neutral", useNeutral ? "1" : "0");
+        tagEl.setAttribute("data-spt-light-bg", lightBg);
+        tagEl.style.setProperty("--spt-color", effectiveColor);
+        tagEl.title = buildTooltip(info);
+        tagEl.setAttribute("aria-label", `所属项目：${info.project}`);
+
+        if (!tagEl.hasAttribute("data-spt-copied")) {
+          const nameEl = tagEl.querySelector(".spt-name");
+          if (nameEl && nameEl.textContent !== info.project) {
+            nameEl.textContent = info.project;
+          }
+        }
+        if (SHOW_BRANCH) {
+          const brEl = tagEl.querySelector(".spt-branch");
+          if (brEl) {
+            brEl.textContent = branchText;
+            brEl.hidden = !branchText;
+          }
         }
       }
-      if (SHOW_BRANCH) {
-        const brEl = tagEl.querySelector(".spt-branch");
-        if (brEl) {
-          brEl.textContent = branchText;
-          brEl.hidden = !branchText;
-        }
-      }
+    } else if (existingTag) {
+      existingTag.remove();
     }
 
-    return { tagEl, info, sid };
+    // Mount or update quick-locate button right before the project tag (fixed x-position)
+    let locEl = null;
+    if (SHOW_LOCATE_BUTTON) {
+      locEl = existingLoc || createLocateButton();
+      const locAnchor = tagEl || anchor || leadEl.firstChild;
+      if (locEl.parentElement !== leadEl || (locAnchor && locEl.nextElementSibling !== locAnchor)) {
+        leadEl.insertBefore(locEl, locAnchor);
+      }
+      locateInfoMap.set(locEl, { sessionId: sid, info });
+      const locColor = pickFlashColor(info);
+      const locSig = `${sid}|${info.project}|${locColor}|${theme}`;
+      if (locEl.dataset.sptLocSig !== locSig) {
+        locEl.dataset.sptLocSig = locSig;
+        locEl.dataset.sptSession = sid;
+        locEl.setAttribute("data-spt-theme", theme);
+        locEl.style.setProperty("--spt-color", locColor);
+        locEl.title = info.project
+          ? `在左侧对话列表中快速定位当前对话（${info.project}）`
+          : "在左侧对话列表中快速定位当前对话";
+        locEl.setAttribute("aria-label", "在左侧对话列表中快速定位当前对话");
+      }
+    } else if (existingLoc) {
+      existingLoc.remove();
+    }
+
+    return { tagEl, locEl, info, sid };
   }
 
   let syncRaf = null;
@@ -1085,14 +1472,15 @@ function activate(api) {
     const urlSid = activeSessionIdFromUrl();
     const leads = [...document.querySelectorAll(".epitaxy-titlebar [data-title-lead]")];
 
-    // Fast path: skip streaming transcript frames when sidebar & URL didn't change and every lead already has a tag
+    // Fast path: skip streaming transcript frames when sidebar & URL didn't change and every lead already has its controls
     if (
       hint
       && !hint.sidebarChanged
       && !hint.urlChanged
       && urlSid === lastSyncedUrlSid
       && leads.length > 0
-      && leads.every((l) => Boolean(l.querySelector(":scope > [data-spt-tag]")))
+      && leads.every((l) => Boolean(l.querySelector(":scope > [data-spt-tag]"))
+        && (!SHOW_LOCATE_BUTTON || Boolean(l.querySelector(":scope > [data-spt-locate]"))))
     ) {
       return;
     }
@@ -1120,9 +1508,9 @@ function activate(api) {
       syncTitleLead(leadEl, visibleLeads.length, urlSid, selectedSid, ctColors, theme);
     }
 
-    // Clean up any orphaned tags left outside current .epitaxy-titlebar [data-title-lead]
+    // Clean up any orphaned tags or locate buttons left outside current .epitaxy-titlebar [data-title-lead]
     const leadSet = new Set(leads);
-    for (const orphan of document.querySelectorAll("[data-spt-tag]")) {
+    for (const orphan of document.querySelectorAll("[data-spt-tag], [data-spt-locate]")) {
       if (!leadSet.has(orphan.parentElement)) orphan.remove();
     }
   }
@@ -1148,6 +1536,15 @@ function activate(api) {
   syncAll();
 
   // ---- Debug & live verification hook ----
+  window.__cdmLocateCurrentSession = (explicitSid) => {
+    const btn = document.querySelector("[data-spt-locate]");
+    const entry = btn ? locateInfoMap.get(btn) : null;
+    const sid = explicitSid || entry?.sessionId || activeSessionIdFromUrl() || selectedSidebarSessionId();
+    const info = entry?.info || resolveProjectForSession(sid, null, buildColorTabsMap());
+    const ok = locateSessionInSidebar(sid, info, btn);
+    return { ok, sessionId: sid, project: info?.project || "", color: pickFlashColor(info) };
+  };
+
   window.__cdmProjectTagDebug = () => {
     const tags = [...document.querySelectorAll("[data-spt-tag]")].map((el) => {
       const lead = el.parentElement;
@@ -1168,16 +1565,27 @@ function activate(api) {
         tagBeforeTitle: titleR ? tr.right <= titleR.left + 2 : null,
       };
     });
+    const locateButtons = [...document.querySelectorAll("[data-spt-locate]")].map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        sessionId: el.dataset.sptSession || "",
+        color: el.style.getPropertyValue("--spt-color").trim(),
+        rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) },
+      };
+    });
     return {
       ok: true,
       version: api.version,
       projectSource: PROJECT_SOURCE,
+      showLocateButton: SHOW_LOCATE_BUTTON,
       url: location.href,
       ipcCachedCount: ipcCache.size,
       storedGroupCount: storedGroupBySid.size,
       liveGroupCacheCount: liveGroupCache.size,
       leadCount: document.querySelectorAll(".epitaxy-titlebar [data-title-lead]").length,
       mountedCount: tags.length,
+      locateButtonCount: locateButtons.length,
+      locateButtons,
       tags,
     };
   };
@@ -1194,9 +1602,24 @@ function activate(api) {
       if (t) clearTimeout(t);
       el.remove();
     }
+    for (const el of document.querySelectorAll("[data-spt-locate]")) {
+      const t = locateBtnTimers.get(el);
+      if (t) clearTimeout(t);
+      el.remove();
+    }
+    for (const layer of document.querySelectorAll("[data-spt-flash-layer]")) {
+      layer.remove();
+    }
+    for (const row of document.querySelectorAll("[data-spt-row-flash]")) {
+      const t = rowFlashTimers.get(row);
+      if (t) clearTimeout(t);
+      row.removeAttribute("data-spt-row-flash");
+      row.style.removeProperty("--spt-flash-color");
+    }
     for (const sec of document.querySelectorAll("[data-spt-sidebar-flash]")) {
       sec.removeAttribute("data-spt-sidebar-flash");
     }
+    delete window.__cdmLocateCurrentSession;
     delete window.__cdmProjectTagDebug;
   });
 }

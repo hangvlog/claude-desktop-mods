@@ -794,11 +794,31 @@ function activate(api) {
       }
     }
     @keyframes rs-jump-flash {
-      0% { box-shadow: 0 0 0 2px var(--rs-state-color, var(--rs-cur-bar)), 0 0 16px color-mix(in srgb, var(--rs-state-color, var(--rs-cur-bar)) 65%, transparent); }
-      100% { box-shadow: 0 0 0 0 transparent; }
+      0%   { opacity: 0; }
+      18%  { opacity: 1; }
+      46%  { opacity: 0.24; }
+      72%  { opacity: 0.96; }
+      100% { opacity: 0; }
     }
     .rs-row[data-rs-flash="1"] {
-      animation: rs-jump-flash 1.1s ease-out !important;
+      position: relative;
+      z-index: 4;
+    }
+    .rs-row[data-rs-flash="1"]::after {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 8;
+      border: 1.5px solid var(--rs-flash-color, var(--rs-state-color, #38BDF8));
+      background: color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 28%, transparent);
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 55%, transparent),
+        0 0 18px color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 52%, transparent),
+        inset 0 0 12px color-mix(in srgb, var(--rs-flash-color, var(--rs-state-color, #38BDF8)) 24%, transparent);
+      opacity: 0;
+      animation: rs-jump-flash 2s ease-in-out 1 forwards;
     }
 
     /* Axis 2 — Currently viewed session ("在看"): configurable background hue + calm focus framing */
@@ -1964,28 +1984,40 @@ function activate(api) {
     if (btn.title !== tip) btn.title = tip;
   }
 
-  function flashRowNode(btn) {
+  const rsFlashTimers = new WeakMap();
+
+  function flashRowNode(btn, flashColor = "") {
     if (!btn) return;
+    const prev = rsFlashTimers.get(btn);
+    if (prev) clearTimeout(prev);
     btn.removeAttribute("data-rs-flash");
+    if (flashColor) btn.style.setProperty("--rs-flash-color", flashColor);
+    else btn.style.removeProperty("--rs-flash-color");
     void btn.offsetWidth;
     btn.setAttribute("data-rs-flash", "1");
-    setTimeout(() => btn.removeAttribute("data-rs-flash"), 1150);
+    rsFlashTimers.set(btn, setTimeout(() => {
+      btn.removeAttribute("data-rs-flash");
+      btn.style.removeProperty("--rs-flash-color");
+      rsFlashTimers.delete(btn);
+    }, 2080));
   }
 
-  function locateCurrentSession() {
-    if (!isOpen || !listEl) return;
+  function locateSession(targetSid = "", flashColor = "") {
+    if (!isOpen || !listEl) return false;
     const { items, now } = collectSessions();
-    const cur = items.find((i) => i.selected);
-    if (!cur) return;
+    const cur = targetSid
+      ? items.find((i) => i.sid === targetSid || i.key === targetSid || sessionIdOfKey(i.key) === targetSid)
+      : items.find((i) => i.selected);
+    if (!cur) return false;
 
     const existing = rowNodeMap.get(cur.key);
     if (existing && existing.btn.isConnected) {
       existing.btn.scrollIntoView({ behavior: "smooth", block: "center" });
-      flashRowNode(existing.btn);
-      return;
+      flashRowNode(existing.btn, flashColor);
+      return true;
     }
 
-    // Current session is outside the current filter/range/limit: widen only what's needed to reveal it
+    // Target session is outside the current filter/range/limit: widen only what's needed to reveal it
     let needRebuild = false;
     if (searchQuery) {
       searchQuery = "";
@@ -2027,9 +2059,14 @@ function activate(api) {
       const revealed = rowNodeMap.get(cur.key);
       if (revealed && revealed.btn.isConnected) {
         revealed.btn.scrollIntoView({ behavior: "smooth", block: "center" });
-        flashRowNode(revealed.btn);
+        flashRowNode(revealed.btn, flashColor);
       }
     });
+    return true;
+  }
+
+  function locateCurrentSession() {
+    locateSession();
   }
 
   function updateCurrentContext(items, visibleSet) {
@@ -2838,10 +2875,18 @@ function activate(api) {
     syncOpenPanelInPlace();
   }
 
+  function onLocateSessionEvent(e) {
+    if (!isOpen || !e?.detail) return;
+    if (locateSession(e.detail.sessionId || "", e.detail.color || "")) {
+      e.detail.handled = true;
+    }
+  }
+
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
   window.addEventListener("cdm:unread-read-logged", onUnreadReadLogged);
+  window.addEventListener("cdm:locate-session", onLocateSessionEvent);
 
   // Periodic in-place refresh for live status timers & relative timestamps (every 2s while open; never reorders)
   const tickId = setInterval(() => {
@@ -2934,6 +2979,7 @@ function activate(api) {
     window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
     window.removeEventListener("cdm:unread-read-logged", onUnreadReadLogged);
+    window.removeEventListener("cdm:locate-session", onLocateSessionEvent);
     closeView();
     if (entryEl) entryEl.remove();
     entryEl = null;
