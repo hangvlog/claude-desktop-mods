@@ -1,8 +1,8 @@
 {
   "id": "smart-search",
   "name": "增强搜索 (Smart Search)",
-  "version": "1.1.0",
-  "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (Today / 24h / 3d / 7d / 30d / All), clean user-message-only search, reverse-chronological My Message History timeline grouped by date with project filters & copy, and one-click jump & highlight to the exact matched user message.",
+  "version": "1.2.0",
+  "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (Today / 24h / 3d / 7d / 30d / All), clean user-message-only search, full Scheduled Tasks (定时任务) transcript & report search, reverse-chronological Message History timeline with project filters & copy, and one-click jump & highlight.",
   "author": "hangvlog",
   "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },
   "main": "main.js",
@@ -52,6 +52,18 @@
       "label": "Remember last used filters",
       "description": "Persist the scope, time window and archive toggle changed inside the modal across opens.",
       "default": true
+    },
+    {
+      "key": "defaultScheduledMode",
+      "type": "choice",
+      "label": "Scheduled task sessions",
+      "description": "Whether to include Claude scheduled-task (定时任务) run sessions in search and message history.",
+      "options": [
+        { "value": "include", "label": "含定时任务（普通对话 + 定时任务）" },
+        { "value": "exclude", "label": "不含定时任务（仅普通对话）" },
+        { "value": "only", "label": "仅定时任务（只看定时任务会话）" }
+      ],
+      "default": "include"
     },
     {
       "key": "includeArchived",
