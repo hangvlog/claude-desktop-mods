@@ -217,6 +217,51 @@ function claudeDesktopMods(mods, builtAt) {
   const faulted = new Map();
   const running = new Map();
   const modRegistry = new Map();
+  const modMetrics = new Map();
+  const assetBytesByMod = new Map();
+  const runtimeStartedAt = Date.now();
+
+  const MOD_DOM_ROOT_SELECTORS = {
+    "color-tabs": "[data-ct-more]",
+    "session-status-glow": "[data-ssg-summary], [data-ssg-popover], [data-ssg-toast], [data-ssg-orbit], [data-ssg-sparks], [data-ssg-meta]",
+    "recent-sessions": "[data-rs-entry], [data-rs-panel], [data-rs-overlay]",
+    "smart-search": "[data-ss-entry], [data-ss-root]",
+    "topic-board": "[data-tb-entry], [data-tb-overlay]",
+    "user-message-minimap": "[data-umm-root], [data-umm-toast]",
+  };
+
+  const RING_SECS = 10;
+  const createMetric = () => ({
+    startedAt: Date.now(),
+    activateMs: 0,
+    watchCalls: 0,
+    watchTotalMs: 0,
+    watchMaxMs: 0,
+    lastWatchMs: 0,
+    ringSec: new Int32Array(RING_SECS),
+    ringMs: new Float64Array(RING_SECS),
+    ringCalls: new Int32Array(RING_SECS),
+    styleBytes: 0,
+    styleNodes: 0,
+  });
+
+  const recordWatchTiming = (id, dtMs) => {
+    const m = modMetrics.get(id);
+    if (!m) return;
+    m.watchCalls += 1;
+    m.watchTotalMs += dtMs;
+    m.lastWatchMs = dtMs;
+    if (dtMs > m.watchMaxMs) m.watchMaxMs = dtMs;
+    const sec = Math.floor(Date.now() / 1000);
+    const slot = sec % RING_SECS;
+    if (m.ringSec[slot] !== sec) {
+      m.ringSec[slot] = sec;
+      m.ringMs[slot] = 0;
+      m.ringCalls[slot] = 0;
+    }
+    m.ringMs[slot] += dtMs;
+    m.ringCalls[slot] += 1;
+  };
 
   const stopMod = (id) => {
     const stop = running.get(id);
@@ -225,7 +270,8 @@ function claudeDesktopMods(mods, builtAt) {
     stop();
   };
 
-  const safely = (mod, fn, allowTrip = false) => {
+  const safely = (mod, fn, allowTrip = false, trackWatch = false) => {
+    const t0 = trackWatch ? performance.now() : 0;
     try {
       fn();
       if (allowTrip) errorCounts.set(mod.id, 0);
@@ -240,6 +286,8 @@ function claudeDesktopMods(mods, builtAt) {
           stopMod(mod.id);
         }
       }
+    } finally {
+      if (trackWatch) recordWatchTiming(mod.id, performance.now() - t0);
     }
   };
 
@@ -250,7 +298,7 @@ function claudeDesktopMods(mods, builtAt) {
     pending ??= requestAnimationFrame(() => {
       pending = null;
       for (const watcher of [...watchers]) {
-        if (running.has(watcher.mod.id)) safely(watcher.mod, watcher.callback, true);
+        if (running.has(watcher.mod.id)) safely(watcher.mod, watcher.callback, true, true);
       }
     });
   });
@@ -283,6 +331,12 @@ function claudeDesktopMods(mods, builtAt) {
         resolved[name] = cached[name];
       }
     }
+    try {
+      const keys = Object.keys(resolved);
+      assetBytesByMod.set(mod.id, keys.length ? JSON.stringify(resolved).length * 2 : 0);
+    } catch {
+      assetBytesByMod.set(mod.id, 0);
+    }
     return resolved;
   };
 
@@ -290,6 +344,8 @@ function claudeDesktopMods(mods, builtAt) {
     modRegistry.set(mod.id, mod);
     errorCounts.set(mod.id, 0);
     faulted.delete(mod.id);
+    const metric = createMetric();
+    modMetrics.set(mod.id, metric);
     const cleanups = [];
     const storageKey = (key) => `cdm:${mod.id}:${key}`;
     const api = {
@@ -315,7 +371,14 @@ function claudeDesktopMods(mods, builtAt) {
         style.dataset.cdmMod = mod.id;
         style.textContent = text;
         document.head.appendChild(style);
-        cleanups.push(() => style.remove());
+        const bytes = typeof text === "string" ? text.length * 2 : 0;
+        metric.styleBytes += bytes;
+        metric.styleNodes += 1;
+        cleanups.push(() => {
+          style.remove();
+          metric.styleBytes = Math.max(0, metric.styleBytes - bytes);
+          metric.styleNodes = Math.max(0, metric.styleNodes - 1);
+        });
       },
       watch(callback) {
         const watcher = { mod, callback };
@@ -328,9 +391,12 @@ function claudeDesktopMods(mods, builtAt) {
     };
     const stop = () => cleanups.reverse().forEach((fn) => safely(mod, fn, false));
     running.set(mod.id, stop);
+    const t0 = performance.now();
     try {
       mod.activate(api);
+      metric.activateMs = performance.now() - t0;
     } catch (error) {
+      metric.activateMs = performance.now() - t0;
       console.error(`[Claude Desktop Mods] ${mod.id} ${mod.version} didn't start:`, error);
       faulted.set(mod.id, String(error?.message || error));
       stopMod(mod.id);
@@ -342,14 +408,208 @@ function claudeDesktopMods(mods, builtAt) {
     .filter((mod) => running.has(mod.id))
     .map((mod) => `${mod.id}@${mod.version}`);
 
+  const round2 = (n) => Math.round(n * 100) / 100;
+
+  const countModDomNodes = (id) => {
+    const seen = new Set();
+    document.querySelectorAll(`style[data-cdm-mod="${id}"]`).forEach((el) => seen.add(el));
+    const sel = MOD_DOM_ROOT_SELECTORS[id];
+    if (sel) {
+      document.querySelectorAll(sel).forEach((root) => {
+        if (!seen.has(root)) seen.add(root);
+        root.querySelectorAll("*").forEach((child) => seen.add(child));
+      });
+    }
+    return seen.size;
+  };
+
+  const scanCdmStorageBytes = () => {
+    const byMod = new Map();
+    let sharedBytes = 0;
+    let totalBytes = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith("cdm:")) continue;
+        const v = localStorage.getItem(k) || "";
+        const bytes = (k.length + v.length) * 2;
+        totalBytes += bytes;
+        const secondColon = k.indexOf(":", 4);
+        const modId = secondColon > 4 ? k.slice(4, secondColon) : "";
+        if (modId && modRegistry.has(modId)) {
+          byMod.set(modId, (byMod.get(modId) || 0) + bytes);
+        } else {
+          sharedBytes += bytes;
+        }
+      }
+    } catch {
+      // ignore restricted storage
+    }
+    return { byMod, sharedBytes, totalBytes };
+  };
+
+  const readHeapSnapshot = () => {
+    const mem = performance?.memory;
+    if (!mem || typeof mem.usedJSHeapSize !== "number") return null;
+    const toMB = (b) => round2(b / (1024 * 1024));
+    return {
+      usedMB: toMB(mem.usedJSHeapSize),
+      totalMB: toMB(mem.totalJSHeapSize),
+      limitMB: toMB(mem.jsHeapSizeLimit),
+    };
+  };
+
+  const collectStats = () => {
+    const now = Date.now();
+    const nowSec = Math.floor(now / 1000);
+    const storage = scanCdmStorageBytes();
+    const modList = [];
+    let totalModDom = 0;
+    let totalStyleBytes = 0;
+    let totalAssetBytes = 0;
+    let totalRecentMsPerSec = 0;
+
+    for (const mod of modRegistry.values()) {
+      const m = modMetrics.get(mod.id) || createMetric();
+      let recentMs = 0;
+      let recentCalls = 0;
+      for (let i = 0; i < RING_SECS; i++) {
+        if (nowSec - m.ringSec[i] < RING_SECS) {
+          recentMs += m.ringMs[i];
+          recentCalls += m.ringCalls[i];
+        }
+      }
+      const windowSecs = Math.max(1, Math.min(RING_SECS, (now - m.startedAt) / 1000));
+      const recentMsPerSec = recentMs / windowSecs;
+      const recentCallsPerSec = recentCalls / windowSecs;
+      const domNodes = countModDomNodes(mod.id);
+      const storageBytes = storage.byMod.get(mod.id) || 0;
+      const assetsBytes = assetBytesByMod.get(mod.id) || 0;
+
+      totalModDom += domNodes;
+      totalStyleBytes += m.styleBytes;
+      totalAssetBytes += assetsBytes;
+      totalRecentMsPerSec += recentMsPerSec;
+
+      modList.push({
+        id: mod.id,
+        version: mod.version,
+        running: running.has(mod.id),
+        activateMs: round2(m.activateMs),
+        watchCalls: m.watchCalls,
+        watchAvgMs: m.watchCalls ? round2(m.watchTotalMs / m.watchCalls) : 0,
+        watchMaxMs: round2(m.watchMaxMs),
+        watchTotalMs: round2(m.watchTotalMs),
+        recentMsPerSec: round2(recentMsPerSec),
+        recentCallsPerSec: round2(recentCallsPerSec),
+        domNodes,
+        styleKB: round2(m.styleBytes / 1024),
+        storageKB: round2(storageBytes / 1024),
+        assetsKB: round2(assetsBytes / 1024),
+        errors: errorCounts.get(mod.id) || 0,
+        faulted: faulted.get(mod.id) || null,
+      });
+    }
+
+    modList.sort((a, b) => (b.recentMsPerSec - a.recentMsPerSec) || (b.watchTotalMs - a.watchTotalMs));
+
+    return {
+      ok: true,
+      runtimeVersion: 3,
+      collectedAt: new Date(now).toISOString(),
+      uptimeSec: Math.max(0, Math.round((now - runtimeStartedAt) / 1000)),
+      heap: readHeapSnapshot(),
+      page: {
+        domNodes: document.getElementsByTagName("*").length,
+        modDomNodes: totalModDom,
+        modStyleKB: round2(totalStyleBytes / 1024),
+        localStorageCdmKB: round2(storage.totalBytes / 1024),
+        sharedStorageKB: round2(storage.sharedBytes / 1024),
+        assetsKB: round2(totalAssetBytes / 1024),
+        recentWatchMsPerSec: round2(totalRecentMsPerSec),
+      },
+      mods: modList,
+      faulted: Object.fromEntries(faulted),
+    };
+  };
+
+  const resetStats = () => {
+    const now = Date.now();
+    for (const m of modMetrics.values()) {
+      m.startedAt = now;
+      m.watchCalls = 0;
+      m.watchTotalMs = 0;
+      m.watchMaxMs = 0;
+      m.lastWatchMs = 0;
+      m.ringSec.fill(0);
+      m.ringMs.fill(0);
+      m.ringCalls.fill(0);
+    }
+    return { ok: true, resetAt: new Date(now).toISOString() };
+  };
+
+  const printStats = () => {
+    const s = collectStats();
+    const heapStr = s.heap ? `JS Heap ${s.heap.usedMB}/${s.heap.totalMB} MB (limit ${s.heap.limitMB} MB)` : "JS Heap N/A";
+    console.log(
+      `[CDM Stats] ${heapStr} | Mod DOM ${s.page.modDomNodes}/${s.page.domNodes} | `
+      + `CSS ${s.page.modStyleKB} KB | Storage ${s.page.localStorageCdmKB} KB | Assets ${s.page.assetsKB} KB | `
+      + `Watch ${s.page.recentWatchMsPerSec} ms/s`
+    );
+    if (typeof console.table === "function") {
+      console.table(s.mods.map((m) => ({
+        mod: `${m.id}@${m.version}`,
+        "ms/s": m.recentMsPerSec,
+        "avg ms": m.watchAvgMs,
+        "max ms": m.watchMaxMs,
+        calls: m.watchCalls,
+        "init ms": m.activateMs,
+        DOM: m.domNodes,
+        "CSS KB": m.styleKB,
+        "LS KB": m.storageKB,
+        "Assets KB": m.assetsKB,
+      })));
+    }
+    return s;
+  };
+
+  const measureMod = (id, opts = {}) => {
+    const mod = modRegistry.get(id);
+    if (!mod) return { ok: false, error: `mod not found: ${id}` };
+    const before = collectStats();
+    const modBefore = before.mods.find((m) => m.id === id) || null;
+    if (!opts?.unloadCheck) {
+      return { ok: true, id, mod: modBefore, heap: before.heap };
+    }
+    const wasRunning = running.has(id);
+    if (wasRunning) stopMod(id);
+    const unloaded = collectStats();
+    if (wasRunning) start(mod);
+    const after = collectStats();
+    return {
+      ok: true,
+      id,
+      domDelta: before.page.domNodes - unloaded.page.domNodes,
+      modDomDelta: (modBefore?.domNodes || 0) - (unloaded.mods.find((m) => m.id === id)?.domNodes || 0),
+      styleKBDelta: round2(before.page.modStyleKB - unloaded.page.modStyleKB),
+      heapBeforeMB: before.heap?.usedMB ?? null,
+      heapUnloadedMB: unloaded.heap?.usedMB ?? null,
+      heapAfterReloadMB: after.heap?.usedMB ?? null,
+    };
+  };
+
   window.__cdm = {
-    runtimeVersion: 2,
+    runtimeVersion: 3,
     get mods() {
       return listRunningMods();
     },
     get faulted() {
       return Object.fromEntries(faulted);
     },
+    stats: collectStats,
+    printStats,
+    resetStats,
+    measureMod,
     upsertMod(mod, modBuiltAt = Date.now()) {
       if (!mod || !mod.id || typeof mod.activate !== "function") {
         return { ok: false, error: "invalid mod payload" };
@@ -368,6 +628,8 @@ function claudeDesktopMods(mods, builtAt) {
     removeMod(id) {
       stopMod(id);
       modRegistry.delete(id);
+      modMetrics.delete(id);
+      assetBytesByMod.delete(id);
       errorCounts.delete(id);
       faulted.delete(id);
       return { ok: true, id, mods: listRunningMods() };
@@ -387,6 +649,10 @@ function claudeDesktopMods(mods, builtAt) {
       cancelAnimationFrame(pending);
       [...running.keys()].reverse().forEach(stopMod);
       modRegistry.clear();
+      modMetrics.clear();
+      assetBytesByMod.clear();
+      delete window.__cdmStats;
     },
   };
+  window.__cdmStats = collectStats;
 }

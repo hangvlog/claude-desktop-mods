@@ -20,6 +20,7 @@ function activate(api) {
   const BG_INTENSITY_KEY = api.settings.backgroundIntensity ?? "soft";
   const SHOW_SUMMARY = api.settings.showSummaryBar !== false;
   const SHOW_ELAPSED = api.settings.showElapsed !== false;
+  const SHOW_LAST_ACTIVE = api.settings.showLastActive !== false;
   const STALE_MINUTES = Number(api.settings.staleMinutes ?? 15);
   const WAITING_PULSE = api.settings.waitingPulse;
   const TINT_TITLE = api.settings.tintTitle;
@@ -250,6 +251,214 @@ function activate(api) {
     if (!sinceDirty) return;
     sinceDirty = false;
     api.storage.set("stateSince", Object.fromEntries(stateSince));
+  }
+
+  // ---- Shared Unread-Read History Log (cdm:unread-read-log) ----
+  const UNREAD_LOG_STORAGE_KEY = "cdm:unread-read-log";
+  const UNREAD_LOG_TTL_MS = 7 * 86400_000;
+  const UNREAD_LOG_MAX = 300;
+  const UNREAD_LOG_DEDUP_MS = 8000;
+  const prevRowStates = new Map();
+  const recentUnreadAt = new Map();
+
+  function loadUnreadReadLog(now = Date.now()) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(UNREAD_LOG_STORAGE_KEY) || "null");
+      const list = Array.isArray(raw?.events) ? raw.events : (Array.isArray(raw) ? raw : []);
+      const cutoff = now - UNREAD_LOG_TTL_MS;
+      return list.filter((e) =>
+        e && typeof e.key === "string" && e.key && typeof e.readAt === "number" && e.readAt >= cutoff
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  function recordUnreadRead({ key, via = "click", title = "", project = "", projectColor = "", activityTs = 0 }) {
+    if (!key) return null;
+    const now = Date.now();
+    const events = loadUnreadReadLog(now);
+    const recent = events.find((e) => e.key === key && now - e.readAt <= UNREAD_LOG_DEDUP_MS);
+    if (recent) {
+      let changed = false;
+      if (recent.via === "click" && via && via !== "click") {
+        recent.via = via;
+        changed = true;
+      }
+      if (!recent.title && title) { recent.title = title; changed = true; }
+      if (!recent.project && project) { recent.project = project; changed = true; }
+      if (!recent.projectColor && projectColor) { recent.projectColor = projectColor; changed = true; }
+      if (!recent.activityTs && activityTs) { recent.activityTs = activityTs; changed = true; }
+      if (changed) {
+        try {
+          localStorage.setItem(UNREAD_LOG_STORAGE_KEY, JSON.stringify({ v: 1, events }));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return recent;
+    }
+    const entry = {
+      key,
+      readAt: now,
+      via,
+      title: String(title || "").slice(0, 120),
+      project: String(project || "").slice(0, 60),
+      projectColor: String(projectColor || ""),
+      activityTs: typeof activityTs === "number" && Number.isFinite(activityTs) ? activityTs : 0,
+    };
+    events.unshift(entry);
+    const trimmed = events.slice(0, UNREAD_LOG_MAX);
+    try {
+      localStorage.setItem(UNREAD_LOG_STORAGE_KEY, JSON.stringify({ v: 1, events: trimmed }));
+    } catch {
+      // ignore storage quota errors
+    }
+    window.dispatchEvent(new CustomEvent("cdm:unread-read-logged", { detail: entry }));
+    return entry;
+  }
+
+  // ---- Cached & Throttled Row Last-Active Timestamp Extraction ----
+  const ACTIVITY_TTL_MS = 30_000;
+  const ACTIVITY_STAGGER_MS = 8_000;
+  const MAX_ACTIVITY_SCANS_PER_FRAME = 12;
+  const activityTsCache = new Map(); // rowKey -> { ts, fetchedAt, jitter, state }
+
+  function keyJitterMs(key) {
+    let h = 0;
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+    return Math.abs(h) % ACTIVITY_STAGGER_MS;
+  }
+
+  function parseEpochMs(val) {
+    if (typeof val === "number" && Number.isFinite(val)) {
+      if (val > 1_000_000_000 && val < 100_000_000_000) return val * 1000;
+      if (val >= 1_000_000_000_000 && val < 4_102_444_800_000) return val;
+      return 0;
+    }
+    if (typeof val === "string" && val.length >= 8) {
+      const n = Number(val);
+      if (Number.isFinite(n)) return parseEpochMs(n);
+      const parsed = Date.parse(val);
+      if (Number.isFinite(parsed) && parsed >= 1_000_000_000_000 && parsed < 4_102_444_800_000) return parsed;
+    }
+    return 0;
+  }
+
+  function extractActivityTsFromObj(obj, sid, acc) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
+    if (!matchesSessionObj(obj, sid)) return;
+    const orig = obj._originalSession && typeof obj._originalSession === "object" ? obj._originalSession : null;
+    const exactCandidates = [
+      [1, orig?.lastActivityAt],
+      [1, obj.lastActivityAt],
+      [2, obj.updatedAtMs],
+      [3, obj.lastMessageAt],
+      [3, orig?.lastMessageAt],
+      [4, obj.updatedAt],
+      [4, obj.updated_at],
+      [4, orig?.updated_at],
+      [4, obj.lastUpdatedAt],
+      [5, obj.timestamp],
+    ];
+    for (const [prio, raw] of exactCandidates) {
+      const ms = parseEpochMs(raw);
+      if (!ms) continue;
+      if (!acc.exactTs || prio < acc.exactPrio || (prio === acc.exactPrio && ms > acc.exactTs)) {
+        acc.exactTs = ms;
+        acc.exactPrio = prio;
+      }
+    }
+    const workMs = parseEpochMs(obj.lastWorkAtMs);
+    if (workMs && workMs > acc.lastWorkTs) acc.lastWorkTs = workMs;
+    if (!acc.createdTs) {
+      const c = parseEpochMs(obj.createdAtMs ?? obj.createdAt ?? obj.created_at ?? orig?.createdAt ?? orig?.created_at);
+      if (c) acc.createdTs = c;
+    }
+  }
+
+  function readRowActivityTs(row) {
+    const sid = sessionIdFromRow(row);
+    const acc = { exactTs: 0, exactPrio: 99, lastWorkTs: 0, createdTs: 0 };
+    const startNodes = [row, row.querySelector?.("[data-row]"), row.querySelector?.("[data-row-main-button]")];
+    const visited = new Set();
+    const scan = (container) => {
+      if (!container || typeof container !== "object") return;
+      extractActivityTsFromObj(container, sid, acc);
+      for (const k of ["session", "data", "item", "row", "entry", "source", "model", "node", "_originalSession"]) {
+        const child = container[k];
+        if (!child || typeof child !== "object") continue;
+        extractActivityTsFromObj(child, sid, acc);
+        if (child.source?.data && typeof child.source.data === "object") extractActivityTsFromObj(child.source.data, sid, acc);
+        if (child.data && typeof child.data === "object") extractActivityTsFromObj(child.data, sid, acc);
+        if (child.session && typeof child.session === "object") extractActivityTsFromObj(child.session, sid, acc);
+        if (child._originalSession && typeof child._originalSession === "object") extractActivityTsFromObj(child._originalSession, sid, acc);
+      }
+    };
+    for (const node of startNodes) {
+      let fiber = fiberOf(node);
+      for (let depth = 0; fiber && depth < 26; depth++, fiber = fiber.return) {
+        if (visited.has(fiber)) break;
+        visited.add(fiber);
+        scan(fiber.memoizedProps);
+        if (acc.exactTs && acc.exactPrio <= 2 && acc.lastWorkTs) break;
+        let hook = fiber.memoizedState;
+        for (let h = 0; hook && h < 16; h++, hook = hook.next) {
+          const val = hook.memoizedState;
+          if (!val || typeof val !== "object") continue;
+          scan(val);
+          if (acc.exactTs && acc.exactPrio <= 2 && acc.lastWorkTs) break;
+        }
+        if (acc.exactTs && acc.exactPrio <= 2 && acc.lastWorkTs) break;
+      }
+      if (acc.exactTs && acc.exactPrio <= 2 && acc.lastWorkTs) break;
+    }
+    return Math.max(acc.exactTs, acc.lastWorkTs) || acc.createdTs || 0;
+  }
+
+  function getCachedActivityTs(row, rowKey, state, now, scanBudget) {
+    if (!SHOW_LAST_ACTIVE || !rowKey) return 0;
+    const cached = activityTsCache.get(rowKey);
+    if (cached && cached.state === state && (now - cached.fetchedAt) < (ACTIVITY_TTL_MS + cached.jitter)) {
+      return cached.ts;
+    }
+    if (scanBudget.left <= 0) return cached ? cached.ts : 0;
+    scanBudget.left -= 1;
+    const ts = readRowActivityTs(row);
+    const jitter = cached ? cached.jitter : keyJitterMs(rowKey);
+    activityTsCache.set(rowKey, { ts: ts || (cached ? cached.ts : 0), fetchedAt: now, jitter, state });
+    return ts || (cached ? cached.ts : 0);
+  }
+
+  function formatLastActive(ts, now) {
+    if (!ts) return "";
+    const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+    if (diffSec < 60) return "刚刚";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 30) return `${diffDay}d`;
+    const d = new Date(ts);
+    return `${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function recordUnreadReadFromRow(row, via) {
+    if (!row) return;
+    const key = row.getAttribute("data-row-key") || "";
+    if (!key) return;
+    const loc = resolveRowLocation(row);
+    const cached = activityTsCache.get(key);
+    const activityTs = cached?.ts || readRowActivityTs(row);
+    recordUnreadRead({
+      key,
+      via,
+      title: cleanRowTitle(row) || "未命名会话",
+      project: loc.project || "",
+      projectColor: loc.projectColor || "",
+      activityTs,
+    });
   }
 
   const ROW_STYLE_CSS = {
@@ -642,11 +851,20 @@ function activate(api) {
     [data-ssg-has-meta="1"] [data-row-main-button] {
       padding-right: 52px !important;
     }
+    [data-ssg-has-meta="1"][data-ssg-meta-kind="age"] [data-row-main-button] {
+      padding-right: 40px !important;
+    }
     [data-ssg-has-meta="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
       padding-right: 72px !important;
     }
+    [data-ssg-has-meta="1"][data-ssg-meta-kind="age"]:has([data-row-decoration]) [data-row-main-button] {
+      padding-right: 58px !important;
+    }
     [data-ssg-has-meta="1"][data-ssg-has-cur="1"][data-ssg-state] [data-row-main-button] {
       padding-right: 84px !important;
+    }
+    [data-ssg-has-meta="1"][data-ssg-has-cur="1"][data-ssg-has-age="1"] [data-row-main-button] {
+      padding-right: 78px !important;
     }
     [data-ssg-has-meta="1"][data-ssg-has-cur="1"]:is([data-ssg-state="running"], [data-ssg-state="waiting"], :has([data-row-decoration])) [data-row-main-button] {
       padding-right: 106px !important;
@@ -687,6 +905,17 @@ function activate(api) {
       background: color-mix(in srgb, var(--ssg-color) 16%, transparent);
       border: 1px solid color-mix(in srgb, var(--ssg-color) 24%, transparent);
       letter-spacing: -0.01em;
+    }
+    [data-ssg-age] {
+      font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.46;
+      letter-spacing: -0.01em;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    [data-ssg-state="unread"] > [data-ssg-meta] > [data-ssg-age] {
+      color: color-mix(in oklab, var(--ssg-color) 65%, currentColor);
+      opacity: 0.76;
     }
     [data-ssg-timer][data-ssg-stale="1"] {
       color: #F59E0B;
@@ -1061,7 +1290,7 @@ function activate(api) {
     return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
   }
 
-  function updateMeta(row, state, rowKey, now, isFocused) {
+  function updateMeta(row, state, rowKey, now, isFocused, lastActiveTs) {
     const wantDot = state === "background";
     const wantCur = Boolean(isFocused);
     let timerText = "";
@@ -1077,17 +1306,34 @@ function activate(api) {
         }
       }
     }
+    const ageText = (SHOW_LAST_ACTIVE && !timerText && lastActiveTs) ? formatLastActive(lastActiveTs, now) : "";
 
     let meta = row.querySelector(":scope > [data-ssg-meta]");
-    if (!wantCur && !wantDot && !timerText) {
+    if (!wantCur && !wantDot && !timerText && !ageText) {
       meta?.remove();
       row.removeAttribute("data-ssg-has-meta");
       row.removeAttribute("data-ssg-has-cur");
+      row.removeAttribute("data-ssg-has-age");
+      row.removeAttribute("data-ssg-meta-kind");
       return;
     }
-    row.setAttribute("data-ssg-has-meta", "1");
-    if (wantCur) row.setAttribute("data-ssg-has-cur", "1");
-    else row.removeAttribute("data-ssg-has-cur");
+    if (row.getAttribute("data-ssg-has-meta") !== "1") row.setAttribute("data-ssg-has-meta", "1");
+    if (wantCur) {
+      if (row.getAttribute("data-ssg-has-cur") !== "1") row.setAttribute("data-ssg-has-cur", "1");
+    } else if (row.hasAttribute("data-ssg-has-cur")) {
+      row.removeAttribute("data-ssg-has-cur");
+    }
+    if (ageText) {
+      if (row.getAttribute("data-ssg-has-age") !== "1") row.setAttribute("data-ssg-has-age", "1");
+    } else if (row.hasAttribute("data-ssg-has-age")) {
+      row.removeAttribute("data-ssg-has-age");
+    }
+    const onlyAge = Boolean(ageText && !wantCur && !wantDot && !timerText);
+    if (onlyAge) {
+      if (row.getAttribute("data-ssg-meta-kind") !== "age") row.setAttribute("data-ssg-meta-kind", "age");
+    } else if (row.hasAttribute("data-ssg-meta-kind")) {
+      row.removeAttribute("data-ssg-meta-kind");
+    }
     if (!meta) {
       meta = document.createElement("span");
       meta.setAttribute("data-ssg-meta", "");
@@ -1128,6 +1374,18 @@ function activate(api) {
       if (timer.getAttribute("data-ssg-stale") !== staleVal) timer.setAttribute("data-ssg-stale", staleVal);
     } else if (timer) {
       timer.remove();
+    }
+
+    let age = meta.querySelector(":scope > [data-ssg-age]");
+    if (ageText) {
+      if (!age) {
+        age = document.createElement("span");
+        age.setAttribute("data-ssg-age", "");
+        meta.appendChild(age);
+      }
+      if (age.textContent !== ageText) age.textContent = ageText;
+    } else if (age) {
+      age.remove();
     }
   }
 
@@ -1713,6 +1971,7 @@ function activate(api) {
       title: cleanRowTitle(chosen),
       hint: meta.hint,
     });
+    if (stateKey === "unread") recordUnreadReadFromRow(chosen, "pill");
     revealRow(chosen, stateKey, TRIAGE_ORDER.includes(stateKey));
   }
 
@@ -1855,6 +2114,7 @@ function activate(api) {
       title: cleanRowTitle(chosen.row),
       hint: kbdHint,
     });
+    if (chosen.state === "unread") recordUnreadReadFromRow(chosen.row, "triage");
     revealRow(chosen.row, chosen.state, true);
     return {
       jumped: true,
@@ -2137,6 +2397,16 @@ function activate(api) {
             title: item.title,
             hint: stMeta.hint,
           });
+          if (effState === "unread" || item.state === "unread") {
+            recordUnreadRead({
+              key: item.key,
+              via: "popover",
+              title: item.title,
+              project: item.project,
+              projectColor: item.projectColor,
+              activityTs: activityTsCache.get(item.key)?.ts || readRowActivityTs(targetRow),
+            });
+          }
           revealRow(targetRow, effState, true);
         }
       });
@@ -2238,8 +2508,14 @@ function activate(api) {
 
   function onPointerDown(event) {
     if (modTap) modTap.dirty = true;
+    const target = event.target;
+    if (target instanceof Element) {
+      const clickedRow = target.closest('[data-row-key^="code:"]');
+      if (clickedRow && !target.closest("[data-row-controls]") && sidebar.rowState(clickedRow) === "unread") {
+        recordUnreadReadFromRow(clickedRow, "click");
+      }
+    }
     if (popoverEl && popoverEl.isConnected) {
-      const target = event.target;
       if (target instanceof Node && !popoverEl.contains(target) && !summaryEl?.contains(target)) {
         closePopover();
       }
@@ -2430,6 +2706,7 @@ function activate(api) {
     const urlSid = urlMatch ? decodeURIComponent(urlMatch[1]) : "";
     const activeRows = new Set();
     const counts = { running: 0, background: 0, waiting: 0, unread: 0, failed: 0 };
+    const scanBudget = { left: MAX_ACTIVITY_SCANS_PER_FRAME };
 
     for (const row of sidebar.rows()) {
       const rowKey = row.getAttribute("data-row-key") || "";
@@ -2468,14 +2745,31 @@ function activate(api) {
       const selVal = target.getAttribute("data-selected") || row.getAttribute("data-selected") || "";
       const isFocused = selVal === "focused"
         || (selVal !== "open" && (Boolean(row.querySelector('[aria-current="page"]')) || Boolean(urlSid && sid === urlSid)));
-      updateMeta(target, state, rowKey, now, isFocused);
+
+      if (rowKey) {
+        const prevState = prevRowStates.get(rowKey);
+        prevRowStates.set(rowKey, state);
+        if (state === "unread") {
+          recentUnreadAt.set(rowKey, now);
+        } else if (isFocused && (prevState === "unread" || (now - (recentUnreadAt.get(rowKey) || 0) <= 3000))) {
+          recentUnreadAt.delete(rowKey);
+          recordUnreadReadFromRow(row, "click");
+        }
+      }
+
+      const lastActiveTs = (!TIMED_STATES.has(state) || !SHOW_ELAPSED)
+        ? getCachedActivityTs(row, rowKey, state, now, scanBudget)
+        : (activityTsCache.get(rowKey)?.ts || 0);
+      updateMeta(target, state, rowKey, now, isFocused, lastActiveTs);
     }
 
-    for (const stale of document.querySelectorAll("[data-ssg-state], [data-ssg-has-meta], [data-ssg-has-cur]")) {
+    for (const stale of document.querySelectorAll("[data-ssg-state], [data-ssg-has-meta], [data-ssg-has-cur], [data-ssg-has-age], [data-ssg-meta-kind]")) {
       if (!activeRows.has(stale)) {
         stale.removeAttribute("data-ssg-state");
         stale.removeAttribute("data-ssg-has-meta");
         stale.removeAttribute("data-ssg-has-cur");
+        stale.removeAttribute("data-ssg-has-age");
+        stale.removeAttribute("data-ssg-meta-kind");
         stale.querySelector(":scope > [data-ssg-orbit]")?.remove();
         stale.querySelector(":scope > [data-ssg-sparks]")?.remove();
         stale.querySelector(":scope > [data-ssg-meta]")?.remove();
@@ -2531,11 +2825,22 @@ function activate(api) {
       text: (target.el.innerText || "").trim().slice(0, 60),
     };
   };
+  window.__cdmUnreadReadLog = {
+    list: () => loadUnreadReadLog(),
+    record: (entry) => recordUnreadRead(entry || {}),
+    clear: () => {
+      try { localStorage.removeItem(UNREAD_LOG_STORAGE_KEY); } catch { /* ignore */ }
+      window.dispatchEvent(new CustomEvent("cdm:unread-read-logged", { detail: { cleared: true } }));
+      return { ok: true };
+    },
+  };
   window.__cdmStatusDebug = () => sidebar.rows().map((row) => {
     const key = row.getAttribute("data-row-key");
     const target = row.matches("[data-row]") ? row : (row.querySelector(":scope > [data-row]") ?? row);
     const rec = key ? stateSince.get(key) : null;
     const loc = resolveRowLocation(row);
+    const cachedAct = key ? activityTsCache.get(key) : null;
+    const ageEl = target.querySelector(":scope > [data-ssg-meta] > [data-ssg-age]");
     return {
       key,
       title: cleanRowTitle(row).slice(0, 40),
@@ -2545,6 +2850,8 @@ function activate(api) {
       state: sidebar.rowState(row),
       selected: target.getAttribute("data-selected") || null,
       hasCurBadge: Boolean(target.querySelector(":scope > [data-ssg-meta] > [data-ssg-cur]")),
+      lastActiveTs: cachedAct?.ts || null,
+      lastActiveText: ageEl?.textContent || null,
       sinceMs: rec ? Date.now() - rec.since : null,
       bg: sidebar.rowBackground(row),
       dots: [...row.querySelectorAll('[role="status"], [role="img"], .status-dot, [data-cds="Pulse"], [class*="df-tab-dot"], [data-attention]')].map((el) => ({
@@ -2578,6 +2885,7 @@ function activate(api) {
     closePopover();
     cancelAnimationFrame(orbitFrame);
     delete window.__cdmStatusDebug;
+    delete window.__cdmUnreadReadLog;
     delete window.__cdmTriageNext;
     delete window.__cdmShortcuts;
     delete window.__cdmSummaryPopover;
@@ -2590,6 +2898,8 @@ function activate(api) {
     document.querySelectorAll("[data-ssg-state]").forEach((el) => el.removeAttribute("data-ssg-state"));
     document.querySelectorAll("[data-ssg-has-meta]").forEach((el) => el.removeAttribute("data-ssg-has-meta"));
     document.querySelectorAll("[data-ssg-has-cur]").forEach((el) => el.removeAttribute("data-ssg-has-cur"));
+    document.querySelectorAll("[data-ssg-has-age]").forEach((el) => el.removeAttribute("data-ssg-has-age"));
+    document.querySelectorAll("[data-ssg-meta-kind]").forEach((el) => el.removeAttribute("data-ssg-meta-kind"));
     document.querySelectorAll("[data-ssg-flash]").forEach((el) => el.removeAttribute("data-ssg-flash"));
     document.querySelectorAll("[data-ssg-focus-block]").forEach((el) => {
       el.removeAttribute("data-ssg-focus-block");

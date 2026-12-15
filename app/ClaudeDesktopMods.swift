@@ -1287,6 +1287,7 @@ final class Model: ObservableObject {
             topicBoard,
             recentSessions: window.__cdmRecentDebug?.() ?? null,
             tabZhCn: window.__cdmTabZhDebug?.() ?? null,
+            perfStats: window.__cdm?.stats?.() ?? null,
             pills,
             styledRowCount: styledRows.length,
             styledRows,
