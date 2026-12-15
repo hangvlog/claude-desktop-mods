@@ -756,7 +756,7 @@ final class Model: ObservableObject {
         let enabledMods = installed.filter(isOn)
         var bundleText: String?
         var assetsText: String?
-        let needPrimeAssets = !hotAssetsPrimed && !(snippetInstalled && ranMods) && !enabledMods.isEmpty
+        let needPrimeAssets = !hotAssetsPrimed && !enabledMods.isEmpty
         if !enabledMods.isEmpty {
             // When assets are already primed and multiple mods are enabled, upgrade via small
             // O(1) payloads (10 KB runtime + one mod at a time, <=50 KB each) so CodeMirror paste
@@ -1724,7 +1724,10 @@ final class Model: ObservableObject {
             Automation.press(Key.enter, to: pid)
             return true
         }
-        if ranMods { message = "Mods running." }
+        if ranMods {
+            hotAssetsPrimed = true
+            message = "Mods running."
+        }
     }
 
     /// Opens Claude's DevTools tucked off-screen, runs `steps` in it, then closes it.
