@@ -861,7 +861,8 @@ final class Model: ObservableObject {
                 // Step 1 (only if window.__cdmAssets isn't already populated in the live page):
                 // prime large JSON assets via lock-step Base64 chunks + JSON.parse (zero eval).
                 if let assetsJson = assetsText {
-                    var cacheProbe = await runSnippet("copy(window.__cdmAssets&&Object.keys(window.__cdmAssets).length?\"cached\":\"need\")", pasteDelayMs: 220, expectPrefix: "c")
+                    let probeExpr = "copy(window.__cdmAssets&&Object.values(window.__cdmAssets).some(m=>m&&Object.keys(m).length)?\"cached\":\"need\")"
+                    var cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 220, expectPrefix: "c")
                     if cacheProbe == nil {
                         // Either returned "need" or Self-XSS guard is active; check specifically for "need" vs nil
                         let curPb = pb.string(forType: .string) ?? ""
@@ -869,7 +870,7 @@ final class Model: ObservableObject {
                             cacheProbe = "need"
                         } else {
                             await unlockSelfXss()
-                            cacheProbe = await runSnippet("copy(window.__cdmAssets&&Object.keys(window.__cdmAssets).length?\"cached\":\"need\")", pasteDelayMs: 240, expectPrefix: "cached", waitTimeoutMs: 1200)
+                            cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 240, expectPrefix: "cached", waitTimeoutMs: 1200)
                                 ?? ((pb.string(forType: .string) == "need") ? "need" : nil)
                         }
                     }
@@ -1276,7 +1277,7 @@ final class Model: ObservableObject {
             runtimeVersion: window.__cdm?.runtimeVersion ?? 1,
             faulted: window.__cdm?.faulted ?? {},
             mods: window.__cdm?.mods ?? null,
-            hasAssetsCache: Boolean(window.__cdmAssets && Object.keys(window.__cdmAssets).length),
+            hasAssetsCache: Boolean(window.__cdmAssets && Object.values(window.__cdmAssets).some(m => m && Object.keys(m).length)),
             colorTabBlocks: document.querySelectorAll('[data-ct-section]').length,
             summaryMounted: Boolean(summary),
             summaryHidden: summary ? summary.hidden : null,
