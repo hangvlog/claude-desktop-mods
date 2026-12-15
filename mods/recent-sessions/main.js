@@ -2664,7 +2664,7 @@ function activate(api) {
       mountInlinePanel(navScroll, shell);
       navScroll.scrollTop = 0;
     }
-    updateEntry();
+    updateEntry(true);
     rebuildSnapshot(true);
   }
 
@@ -2701,7 +2701,7 @@ function activate(api) {
       overlayEl.remove();
       overlayEl = null;
     }
-    updateEntry();
+    updateEntry(true);
   }
 
   function toggleView() {
@@ -2709,7 +2709,12 @@ function activate(api) {
   }
 
   // ---- Sidebar Entry Button ----
-  function updateEntry() {
+  let lastEntryUpdateAt = 0;
+  function updateEntry(force = false) {
+    const now = performance.now();
+    if (!force && !isOpen && entryEl && entryEl.isConnected && now - lastEntryUpdateAt < 300) return;
+    lastEntryUpdateAt = now;
+
     const navScroll = document.querySelector(".dframe-nav-scroll");
     const host = navScroll?.parentElement ?? sidebar.sections()[0]?.parentElement ?? null;
     if (!host) return;
@@ -2844,8 +2849,12 @@ function activate(api) {
   }, 2_000);
 
   // ---- Sync with page mutations ----
-  function sync() {
-    updateEntry();
+  function sync(hint) {
+    // Skip main-chat streaming mutations that didn't touch the sidebar or URL
+    if (hint && !hint.sidebarChanged && !hint.urlChanged && entryEl && entryEl.isConnected) {
+      return;
+    }
+    updateEntry(false);
     if (isOpen) {
       const navScroll = document.querySelector(".dframe-nav-scroll");
       if (VIEW_MODE === "inline" && navScroll && !navScroll.hasAttribute("data-rs-inline-open")) {

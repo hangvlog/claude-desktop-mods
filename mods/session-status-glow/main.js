@@ -1290,6 +1290,8 @@ function activate(api) {
     return rem > 0 ? `${hr}h${rem}m` : `${hr}h`;
   }
 
+  const metaSigCache = new WeakMap();
+
   function updateMeta(row, state, rowKey, now, isFocused, lastActiveTs) {
     const wantDot = state === "background";
     const wantCur = Boolean(isFocused);
@@ -1307,6 +1309,9 @@ function activate(api) {
       }
     }
     const ageText = (SHOW_LAST_ACTIVE && !timerText && lastActiveTs) ? formatLastActive(lastActiveTs, now) : "";
+    const sig = `${wantCur ? 1 : 0}|${wantDot ? 1 : 0}|${timerText}|${isStale ? 1 : 0}|${ageText}`;
+    if (metaSigCache.get(row) === sig) return;
+    metaSigCache.set(row, sig);
 
     let meta = row.querySelector(":scope > [data-ssg-meta]");
     if (!wantCur && !wantDot && !timerText && !ageText) {
@@ -2700,7 +2705,13 @@ function activate(api) {
     }
   }
 
-  function apply() {
+  let prevActiveTargets = new Set();
+
+  function apply(hint) {
+    // Skip chat-transcript streaming mutations that didn't touch the sidebar or URL
+    if (hint && !hint.sidebarChanged && !hint.urlChanged && prevActiveTargets.size > 0) {
+      return;
+    }
     const now = Date.now();
     const urlMatch = (location.pathname || "").match(/\/(?:epitaxy|code|chat|cowork)\/([^/?#]+)/);
     const urlSid = urlMatch ? decodeURIComponent(urlMatch[1]) : "";
@@ -2763,8 +2774,9 @@ function activate(api) {
       updateMeta(target, state, rowKey, now, isFocused, lastActiveTs);
     }
 
-    for (const stale of document.querySelectorAll("[data-ssg-state], [data-ssg-has-meta], [data-ssg-has-cur], [data-ssg-has-age], [data-ssg-meta-kind]")) {
+    for (const stale of prevActiveTargets) {
       if (!activeRows.has(stale)) {
+        metaSigCache.delete(stale);
         stale.removeAttribute("data-ssg-state");
         stale.removeAttribute("data-ssg-has-meta");
         stale.removeAttribute("data-ssg-has-cur");
@@ -2775,6 +2787,7 @@ function activate(api) {
         stale.querySelector(":scope > [data-ssg-meta]")?.remove();
       }
     }
+    prevActiveTargets = activeRows;
 
     updateSummaryBar(counts);
     refreshPopover();
