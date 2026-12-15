@@ -160,30 +160,102 @@ function claudeDesktopMods(mods, builtAt) {
     return { active: false, hasBackgroundActivity: false, hasBackgroundWork: false, wakesSoon: false, tasks: 0, loops: 0 };
   };
 
-  const sidebar = {
-    sections: () => [...document.querySelectorAll("[data-group-section]")],
-    rows: (root = document) => [...root.querySelectorAll('[data-row-key^="code:"]')],
-    title: (section) => section.querySelector("[data-group-name]") ?? section.querySelector("h3 button > span"),
-    routines: () => document.querySelector('[data-select-domain="scheduled"]'),
-    isCustomGroup: (section) => Boolean(section.getAttribute("data-group-list")?.startsWith("cg-")),
-    label(section) {
-      const title = sidebar.title(section);
-      return section.getAttribute("data-group-label") || (title ? title.textContent.trim() : "");
-    },
-    isOpen: (section) => section.querySelector("[data-group-toggle]")?.getAttribute("aria-expanded") !== "false",
-    rowList: (section) => [...section.children].find((child) => child.querySelector('[data-row-key^="code:"]')),
-    nativeShowMore: (rowList) => rowList.querySelector(':scope > [data-row-key^="label:showmore:"]'),
-    rowBackground: (row) => readFiberBackground(row),
-    rowState(row) {
-      if (!row) return "idle";
-      // 1. Explicit data attributes / Claude 5 running class
-      if (row.querySelector('[data-attention="failed"], [data-attention="error"], .df-tab-dot-error, .df-tab-dot-failed')) return "failed";
-      if (row.querySelector('[data-attention="needs_input"], [data-attention="waiting"], [data-attention="approval"], [data-attention="question"], .df-tab-dot-waiting, .df-tab-dot-attention, .df-tab-dot-needs-input')) return "waiting";
-      if (row.querySelector('.df-tab-dot-running, [data-attention="working"], [data-attention="running"]')) return "running";
-      if (row.querySelector('[data-attention="unread"], .df-tab-dot-unread')) return "unread";
+  const BG_CACHE_TTL_MS = 1500;
+  const bgCache = new WeakMap();
+  const readFiberBackgroundCached = (row) => {
+    if (!row) return { active: false, hasBackgroundActivity: false, hasBackgroundWork: false, wakesSoon: false, tasks: 0, loops: 0 };
+    const now = performance.now();
+    const cached = bgCache.get(row);
+    if (cached && now - cached.at < BG_CACHE_TTL_MS) return cached.res;
+    const res = readFiberBackground(row);
+    bgCache.set(row, { at: now, res });
+    return res;
+  };
+
+  // Single combined selector avoids 5 separate subtree traversals on every idle sidebar row.
+  const ROW_INDICATOR_SELECTOR = [
+    "[data-attention]",
+    '[class*="df-tab-dot"]',
+    '[role="status"][aria-label]',
+    '[role="img"][aria-label]',
+    ".status-dot",
+    '[data-cds="Pulse"]',
+    "[data-row-decoration] [aria-label]",
+    '[style*="cds-fill-"]',
+    ".text-warning",
+    ".text-git-removed",
+  ].join(", ");
+
+  const ATTENTION_STATE_MAP = {
+    failed: "failed",
+    error: "failed",
+    needs_input: "waiting",
+    waiting: "waiting",
+    approval: "waiting",
+    question: "waiting",
+    working: "running",
+    running: "running",
+    unread: "unread",
+  };
+  const STATE_RANK = { failed: 4, waiting: 3, running: 2, unread: 1 };
+
+  let frameCacheEpoch = 0;
+  let frameCacheAt = 0;
+  let cachedDocRows = null;
+  let cachedDocRowsEpoch = -1;
+  let rowStateCache = new WeakMap();
+
+  const ensureFrameCache = () => {
+    const now = performance.now();
+    if (now - frameCacheAt > 16) {
+      frameCacheEpoch += 1;
+      frameCacheAt = now;
+      cachedDocRows = null;
+      cachedDocRowsEpoch = -1;
+      rowStateCache = new WeakMap();
+    }
+  };
+
+  const resetFrameCache = () => {
+    frameCacheEpoch += 1;
+    frameCacheAt = performance.now();
+    cachedDocRows = null;
+    cachedDocRowsEpoch = -1;
+    rowStateCache = new WeakMap();
+  };
+
+  const computeRowState = (row) => {
+    if (!row) return "idle";
+    const indicators = row.querySelectorAll(ROW_INDICATOR_SELECTOR);
+    if (indicators.length > 0) {
+      // 1. Explicit data-attention or Claude 5 dot class (highest priority: failed > waiting > running > unread)
+      let explicitState = null;
+      let explicitRank = 0;
+      for (const el of indicators) {
+        const att = el.getAttribute("data-attention");
+        if (att && ATTENTION_STATE_MAP[att]) {
+          const st = ATTENTION_STATE_MAP[att];
+          if (STATE_RANK[st] > explicitRank) {
+            explicitState = st;
+            explicitRank = STATE_RANK[st];
+          }
+        }
+        const cls = typeof el.className === "string" ? el.className : (el.getAttribute("class") || "");
+        if (cls.includes("df-tab-dot-")) {
+          let st = null;
+          if (/df-tab-dot-(?:error|failed)/.test(cls)) st = "failed";
+          else if (/df-tab-dot-(?:waiting|attention|needs-input)/.test(cls)) st = "waiting";
+          else if (cls.includes("df-tab-dot-running")) st = "running";
+          else if (cls.includes("df-tab-dot-unread")) st = "unread";
+          if (st && STATE_RANK[st] > explicitRank) {
+            explicitState = st;
+            explicitRank = STATE_RANK[st];
+          }
+        }
+      }
+      if (explicitState) return explicitState;
 
       // 2. Accessible status labels on dots/indicators (English & Chinese)
-      const indicators = row.querySelectorAll('[role="status"][aria-label], [role="img"][aria-label], .status-dot, [data-cds="Pulse"], [data-row-decoration] [aria-label], [class*="df-tab-dot"], [style*="cds-fill-"], .text-warning, .text-git-removed');
       for (const el of indicators) {
         const label = el.getAttribute("aria-label") || el.getAttribute("title") || "";
         if (label) {
@@ -202,11 +274,45 @@ function claudeDesktopMods(mods, builtAt) {
         const byColor = colorHueState(el);
         if (byColor) return byColor;
       }
+    }
 
-      // 4. Background shell command / background task activity from React Fiber session state
-      if (readFiberBackground(row).active) return "background";
+    // 4. Background shell command / background task activity from React Fiber session state (TTL cached)
+    if (readFiberBackgroundCached(row).active) return "background";
 
-      return "idle";
+    return "idle";
+  };
+
+  const sidebar = {
+    sections: () => [...document.querySelectorAll("[data-group-section]")],
+    rows: (root = document) => {
+      if (root === document) {
+        ensureFrameCache();
+        if (cachedDocRows && cachedDocRowsEpoch === frameCacheEpoch) return cachedDocRows;
+        cachedDocRows = [...document.querySelectorAll('[data-row-key^="code:"]')];
+        cachedDocRowsEpoch = frameCacheEpoch;
+        return cachedDocRows;
+      }
+      return [...root.querySelectorAll('[data-row-key^="code:"]')];
+    },
+    title: (section) => section.querySelector("[data-group-name]") ?? section.querySelector("h3 button > span"),
+    routines: () => document.querySelector('[data-select-domain="scheduled"]'),
+    isCustomGroup: (section) => Boolean(section.getAttribute("data-group-list")?.startsWith("cg-")),
+    label(section) {
+      const title = sidebar.title(section);
+      return section.getAttribute("data-group-label") || (title ? title.textContent.trim() : "");
+    },
+    isOpen: (section) => section.querySelector("[data-group-toggle]")?.getAttribute("aria-expanded") !== "false",
+    rowList: (section) => [...section.children].find((child) => child.querySelector('[data-row-key^="code:"]')),
+    nativeShowMore: (rowList) => rowList.querySelector(':scope > [data-row-key^="label:showmore:"]'),
+    rowBackground: (row) => readFiberBackgroundCached(row),
+    rowState(row) {
+      if (!row) return "idle";
+      ensureFrameCache();
+      const cached = rowStateCache.get(row);
+      if (cached !== undefined) return cached;
+      const state = computeRowState(row);
+      rowStateCache.set(row, state);
+      return state;
     },
     isRunning: (section) => Boolean(section.querySelector('.df-tab-dot-running, [data-attention="working"]'))
       || sidebar.rows(section).some((row) => sidebar.rowState(row) === "running"),
@@ -228,6 +334,7 @@ function claudeDesktopMods(mods, builtAt) {
     "smart-search": "[data-ss-entry], [data-ss-root]",
     "topic-board": "[data-tb-entry], [data-tb-overlay]",
     "user-message-minimap": "[data-umm-root], [data-umm-toast]",
+    "session-project-tag": "[data-spt-tag]",
   };
 
   const RING_SECS = 10;
@@ -270,10 +377,10 @@ function claudeDesktopMods(mods, builtAt) {
     stop();
   };
 
-  const safely = (mod, fn, allowTrip = false, trackWatch = false) => {
+  const safely = (mod, fn, allowTrip = false, trackWatch = false, arg) => {
     const t0 = trackWatch ? performance.now() : 0;
     try {
-      fn();
+      fn(arg);
       if (allowTrip) errorCounts.set(mod.id, 0);
     } catch (error) {
       console.error(`[Claude Desktop Mods] ${mod.id} ${mod.version}:`, error);
@@ -292,13 +399,43 @@ function claudeDesktopMods(mods, builtAt) {
   };
 
   // One observer for every mod; each mod's callbacks run once per frame, before paint.
+  // Tracks whether mutations actually touched the sidebar or URL so sidebar-only mods can skip transcript streaming frames.
   const watchers = new Set();
   let pending = null;
-  const observer = new MutationObserver(() => {
+  let pendingSidebarDirty = false;
+  let sidebarRootEl = null;
+  let lastObservedPath = typeof location !== "undefined" ? (location.pathname || "") : "";
+
+  const isSidebarMutationTarget = (node) => {
+    if (!node) return false;
+    if (!sidebarRootEl || !sidebarRootEl.isConnected) {
+      sidebarRootEl = document.querySelector(".dframe-sidebar") || document.querySelector(".dframe-nav-scroll") || null;
+    }
+    if (!sidebarRootEl) return true;
+    return sidebarRootEl.contains(node) || (node.contains && node.contains(sidebarRootEl));
+  };
+
+  const observer = new MutationObserver((records) => {
+    if (!pendingSidebarDirty && Array.isArray(records)) {
+      for (let i = 0; i < records.length; i++) {
+        if (isSidebarMutationTarget(records[i].target)) {
+          pendingSidebarDirty = true;
+          break;
+        }
+      }
+    } else if (!Array.isArray(records)) {
+      pendingSidebarDirty = true;
+    }
     pending ??= requestAnimationFrame(() => {
       pending = null;
+      resetFrameCache();
+      const curPath = typeof location !== "undefined" ? (location.pathname || "") : "";
+      const urlChanged = curPath !== lastObservedPath;
+      lastObservedPath = curPath;
+      const hint = { sidebarChanged: pendingSidebarDirty, urlChanged };
+      pendingSidebarDirty = false;
       for (const watcher of [...watchers]) {
-        if (running.has(watcher.mod.id)) safely(watcher.mod, watcher.callback, true, true);
+        if (running.has(watcher.mod.id)) safely(watcher.mod, watcher.callback, true, true, hint);
       }
     });
   });

@@ -1068,21 +1068,51 @@ function activate(api) {
     });
   }
 
-  function syncAll() {
-    const leads = [...document.querySelectorAll(".epitaxy-titlebar [data-title-lead]")];
-    const visibleLeads = leads.filter(isLeadVisible);
+  let cachedCtColors = null;
+  let cachedCtColorsAt = 0;
+  let lastGroupPrimeAt = 0;
+  let lastSyncedUrlSid = "";
+
+  function getCachedColorTabsMap(now) {
+    if (cachedCtColors && now - cachedCtColorsAt < 3000) return cachedCtColors;
+    cachedCtColors = buildColorTabsMap();
+    cachedCtColorsAt = now;
+    return cachedCtColors;
+  }
+
+  function syncAll(hint) {
+    const now = performance.now();
     const urlSid = activeSessionIdFromUrl();
+    const leads = [...document.querySelectorAll(".epitaxy-titlebar [data-title-lead]")];
+
+    // Fast path: skip streaming transcript frames when sidebar & URL didn't change and every lead already has a tag
+    if (
+      hint
+      && !hint.sidebarChanged
+      && !hint.urlChanged
+      && urlSid === lastSyncedUrlSid
+      && leads.length > 0
+      && leads.every((l) => Boolean(l.querySelector(":scope > [data-spt-tag]")))
+    ) {
+      return;
+    }
+
+    lastSyncedUrlSid = urlSid;
+    const visibleLeads = leads.filter(isLeadVisible);
     const selectedSid = selectedSidebarSessionId();
-    const ctColors = buildColorTabsMap();
+    const ctColors = getCachedColorTabsMap(now);
     const theme = detectTheme();
 
-    // Prime live sidebar group cache for all currently rendered rows
-    for (const sec of sidebar.sections()) {
-      const lbl = sidebar.label(sec).trim();
-      if (!lbl || isGenericLabel(lbl)) continue;
-      for (const r of sidebar.rows(sec)) {
-        const sid = sessionIdOfKey(r.getAttribute("data-row-key") || "");
-        if (sid) recordLiveGroup(sid, lbl);
+    // Prime live sidebar group cache only when sidebar actually mutated or cache is stale (>3s)
+    if (!hint || hint.sidebarChanged || now - lastGroupPrimeAt >= 3000) {
+      lastGroupPrimeAt = now;
+      for (const sec of sidebar.sections()) {
+        const lbl = sidebar.label(sec).trim();
+        if (!lbl || isGenericLabel(lbl)) continue;
+        for (const r of sidebar.rows(sec)) {
+          const sid = sessionIdOfKey(r.getAttribute("data-row-key") || "");
+          if (sid) recordLiveGroup(sid, lbl);
+        }
       }
     }
 
@@ -1100,7 +1130,10 @@ function activate(api) {
   // ---- Lifecycle & watchers ----
   api.watch(syncAll);
 
-  const onNavChange = () => scheduleSync();
+  const onNavChange = () => {
+    cachedCtColors = null;
+    scheduleSync();
+  };
   window.addEventListener("popstate", onNavChange);
   window.addEventListener("hashchange", onNavChange);
   window.addEventListener("storage", onNavChange);
