@@ -19,6 +19,8 @@ function activate(api) {
     enableComposerStyle: s.enableComposerStyle !== false,
     composerRadius: Math.max(8, Math.min(28, Number(s.composerRadius) || 22)),
     composerBottomOffsetPx: Math.max(0, Math.min(64, s.composerBottomOffsetPx !== undefined ? Number(s.composerBottomOffsetPx) : 18)),
+    composerTwoRow: s.composerTwoRow !== false,
+    composerEditorMinHeightPx: Math.max(36, Math.min(140, Number(s.composerEditorMinHeightPx) || 52)),
     composerUnifyChin: s.composerUnifyChin !== false,
     composerBlueSend: s.composerBlueSend !== false,
     enableShiftLeft: s.enableShiftLeft !== false,
@@ -190,7 +192,7 @@ function activate(api) {
             background-color: var(--cds-surface-2, var(--cds-surface-popover)) !important;
             border: 1px solid var(--cds-border) !important;
             border-radius: ${r} !important;
-            padding: 6px 8px 6px 8px !important;
+            padding: 8px 10px 6px 10px !important;
             box-shadow: var(--cds-shadow-sm) !important;
             transition: border-color 140ms ease !important;
           }
@@ -207,8 +209,9 @@ function activate(api) {
           }
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] {
             background: transparent !important;
-            border-top: none !important;
-            padding-top: 2px !important;
+            border-top: 1px solid color-mix(in srgb, var(--cds-border) 55%, transparent) !important;
+            margin-top: 6px !important;
+            padding-top: 6px !important;
             padding-bottom: 2px !important;
           }
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"],
@@ -221,6 +224,23 @@ function activate(api) {
           html[data-cdm-cxl-mode] [data-cds-part="composer-card"],
           html[data-cdm-cxl-mode] [data-testid="messages-compose-card"] {
             border-radius: ${r} !important;
+          }
+        `);
+      }
+
+      if (opts.composerTwoRow) {
+        const minH = `${opts.composerEditorMinHeightPx}px`;
+        parts.push(`
+          /* Codex-style 2-tier composer: full-width ~2-line text canvas on top,
+             + and Send actions anchored cleanly on the bottom action row underneath */
+          html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
+            padding-inline-start: 4px !important;
+            padding-inline-end: 4px !important;
+            padding-top: 2px !important;
+            padding-bottom: calc(var(--cds-h-control, 32px) + 6px) !important;
+          }
+          html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
+            min-height: ${minH} !important;
           }
         `);
       }
