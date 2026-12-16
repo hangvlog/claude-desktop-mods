@@ -1,8 +1,8 @@
 {
   "id": "codex-ui",
   "name": "Codex 风格 UI",
-  "version": "1.1.0",
-  "description": "按真机 Codex（ChatGPT 桌面端）像素级对齐重塑 Claude 桌面端：无缝双层炭灰画布（#1e1e1e 侧边栏 + #181818 主画布）、无边框沉浸顶栏、macOS PingFang/SF Pro 无衬线排版与无框柔和行内代码、Codex 深海蓝用户胶囊气泡（支持预设与色盘自定义）、圆角浮起输入框与 Codex 蓝圆形发送键、紧凑工具条/Diff、高密度侧边栏、居中阅读列与极细滚动条，每一项均可独立开关。",
+  "version": "1.2.0",
+  "description": "直接提取自 ChatGPT（Codex）Electron 客户端源码（webview.asar）的精确视觉参数：三层石墨画布（#1e1e1e 侧边栏 / #181818 主画布 / #212121 卡片）、#dfdfdf 柔和正文字色、全局 macOS 系统无衬线与 1.5 行高紧凑排版、456px 精炼深蓝用户气泡（#173e76 / #e8f3fe，支持色盘自定义）、上下合一的 Codex 统一圆角输入框与蓝圆发送键，全部 10 项均可独立开关。",
   "author": "imfangs",
   "icon": { "symbol": "paintbrush.pointed.fill", "color": "#3C66BF" },
   "main": "main.js",
@@ -11,17 +11,17 @@
     {
       "key": "enablePalette",
       "type": "toggle",
-      "label": "1. Codex 配色与画布层级",
-      "description": "对齐 Codex 真实画布明暗关系（暗色 #1e1e1e 侧边栏 + #181818 主画布 + Codex 蓝强调色；亮色 #f9f9f9 侧边栏 + #ffffff 主画布）。",
+      "label": "1. Codex 配色与三层画布",
+      "description": "采用 Codex Electron 原版色彩（暗色 #1e1e1e 侧边栏 / #181818 主画布 / #212121 卡片 / #dfdfdf 柔白正文；亮色 #f9f9f9 / #ffffff）。",
       "default": true
     },
     {
       "key": "themePreset",
       "type": "choice",
       "label": "配色主题预设",
-      "description": "仅在开启「Codex 配色与画布层级」时生效；每套预设均内置亮/暗双模式调色。",
+      "description": "仅在开启「Codex 配色与三层画布」时生效；均内置亮/暗双模式调色。",
       "options": [
-        { "value": "codex-neutral", "label": "Codex 官方原版（#1e1e1e / #181818 + Codex 蓝）" },
+        { "value": "codex-neutral", "label": "Codex Electron 原版（推荐）" },
         { "value": "tokyo-night", "label": "Tokyo Night（夜色蓝紫）" },
         { "value": "github", "label": "GitHub（工程清灰蓝）" },
         { "value": "linear", "label": "Linear Mono（极简冷灰紫）" }
@@ -31,58 +31,58 @@
     {
       "key": "enableTypography",
       "type": "toggle",
-      "label": "2. macOS 原生字体与无框行内代码",
-      "description": "统一为 PingFang SC / SF Pro 无衬线（清除 Anthropic 可变字重偏移），去除行内代码杂乱方框改为 Codex 柔和灰底芯片。",
+      "label": "2. Codex 全局系统字体与紧凑排版",
+      "description": "全界面（侧边栏/顶栏/正文/输入框）统一为 Codex 原版 -apple-system / PingFang SC，正文 14px、1.5 行高，行内代码为无边框柔和芯片。",
       "default": true
     },
     {
       "key": "fontDensity",
       "type": "choice",
       "label": "字号与行距密度",
-      "description": "仅在开启「macOS 原生字体与无框行内代码」时生效。",
+      "description": "仅在开启「Codex 全局系统字体与紧凑排版」时生效。",
       "options": [
-        { "value": "codex", "label": "Codex 原版（正文 14px / 行高 1.65 / 代码 12.5px）" },
-        { "value": "comfortable", "label": "舒适稍大（正文 15px / 行高 1.68 / 代码 13px）" }
+        { "value": "codex", "label": "Codex 原版（14px / 行高 1.5 / 代码 12px）" },
+        { "value": "comfortable", "label": "舒适稍大（15px / 行高 1.58 / 代码 13px）" }
       ],
       "default": "codex"
     },
     {
       "key": "enableInsetCanvas",
       "type": "toggle",
-      "label": "3. 无边框沉浸顶栏与画布分栏",
-      "description": "默认采用 Codex 真实的无框无缝平铺与无底线顶栏；也可在下方切换为悬浮圆角卡片模式。",
+      "label": "3. 无边框沉浸顶栏与无缝分栏",
+      "description": "隐藏顶栏底部横线，侧边栏与主画布以 Codex 极细竖线无缝衔接（也支持切为圆角内嵌卡片）。",
       "default": true
     },
     {
       "key": "canvasFrameStyle",
       "type": "choice",
       "label": "主画布边框形态",
-      "description": "仅在开启「无边框沉浸顶栏与画布分栏」时生效。",
+      "description": "仅在开启「无边框沉浸顶栏与无缝分栏」时生效。",
       "options": [
-        { "value": "codex-seamless", "label": "Codex 原版无缝平铺（推荐，无外框无顶栏横线）" },
-        { "value": "inset-card", "label": "圆角内嵌卡片（12px 圆角 + 细描边）" }
+        { "value": "codex-seamless", "label": "Codex 原版无缝无顶栏横线（推荐）" },
+        { "value": "inset-card", "label": "圆角内嵌卡片（12px 圆角）" }
       ],
       "default": "codex-seamless"
     },
     {
       "key": "enableComposer",
       "type": "toggle",
-      "label": "4. Codex 浮起圆角输入框与蓝圆发送键",
-      "description": "底部输入框采用 #303030 温润浮起底色与 22px 圆角，发送按钮改为 Codex 蓝色圆形样式。",
+      "label": "4. Codex 一体化圆角输入框与蓝圆发送键",
+      "description": "将输入框与底部模型/权限工具条融合为 Codex 风格的一体化圆角深灰卡片（#2b2b2b，20px 圆角）与蓝色圆形发送按钮。",
       "default": true
     },
     {
       "key": "enableUserBubbleLayout",
       "type": "toggle",
-      "label": "5. 用户消息气泡形态与对齐",
-      "description": "复用原生单层气泡（绝无双层套娃框），调整为 Codex 的 20px 胶囊圆角与紧致内边距。",
+      "label": "5. Codex 精炼用户气泡形态与对齐",
+      "description": "直接对齐 Codex Electron 源码（max-width 456px、18px 圆角、8×14px 紧致内边距、1.42 紧凑行高），单层零套娃。",
       "default": true
     },
     {
       "key": "userBubbleAlign",
       "type": "choice",
       "label": "用户气泡对齐方式",
-      "description": "仅在开启「用户消息气泡形态与对齐」时生效。",
+      "description": "仅在开启「Codex 精炼用户气泡形态与对齐」时生效。",
       "options": [
         { "value": "right", "label": "右对齐（Codex 原版风格）" },
         { "value": "left", "label": "左对齐（简洁卡片风格）" }
@@ -93,7 +93,7 @@
       "key": "enableUserBubbleColor",
       "type": "toggle",
       "label": "6. 用户消息气泡背景色",
-      "description": "独立控制用户消息气泡底色与文字对比度，默认对齐 Codex 标志性的深海蓝胶囊（#223d72）。",
+      "description": "独立控制用户消息气泡底色与文字颜色；默认采用 Codex Electron 源码原色（暗 #173e76 / 亮 #e8f3fe）。",
       "default": true
     },
     {
@@ -102,8 +102,8 @@
       "label": "用户气泡配色方案",
       "description": "默认 Codex 原版深海蓝，也可切换中性灰、清冷色系或使用下方自定义色盘。",
       "options": [
-        { "value": "codex-blue", "label": "Codex 原版深海蓝（推荐，暗 #223d72 / 亮淡蓝）" },
-        { "value": "codex-neutral", "label": "经典中性灰（暗 #2f2f2f / 亮 #f0f0f2）" },
+        { "value": "codex-blue", "label": "Codex 原版深海蓝（暗 #173e76 / 亮 #e8f3fe）" },
+        { "value": "codex-neutral", "label": "经典中性灰（暗 #2f2f32 / 亮 #f0f0f2）" },
         { "value": "soft-slate", "label": "冷雾蓝灰" },
         { "value": "soft-mint", "label": "清新薄荷绿" },
         { "value": "soft-lavender", "label": "柔雾薰衣草" },
@@ -115,9 +115,9 @@
       "key": "userBubbleCustomColor",
       "type": "color",
       "label": "自定义用户气泡底色",
-      "description": "当上方选「自定义颜色」时生效；自动按亮/暗模式调和底色与文字清晰度。",
-      "presets": ["#223D72", "#3C66BF", "#64748B", "#10B981", "#8B5CF6", "#EC4899"],
-      "default": "#223D72"
+      "description": "当上方选「自定义颜色」时生效；自动按亮/暗模式调和底色与文字对比度。",
+      "presets": ["#173E76", "#3C66BF", "#64748B", "#10B981", "#8B5CF6", "#EC4899"],
+      "default": "#173E76"
     },
     {
       "key": "userBubbleColorStrength",
@@ -135,21 +135,21 @@
       "key": "enableCompactTools",
       "type": "toggle",
       "label": "7. 紧凑工具条与 Codex 风格表格 / Diff",
-      "description": "精简工具步骤间距、表格采用 Codex 无竖线极简横分割线、Diff 与代码块切换为清爽高对比配色。",
+      "description": "精简工具步骤间距、表格改为 Codex 无竖线极简横分割线、Diff 与代码块切换为清爽高对比配色。",
       "default": true
     },
     {
       "key": "enableCompactSidebar",
       "type": "toggle",
       "label": "8. 侧边栏高密度紧凑化",
-      "description": "收紧行高至 30px、小号淡灰分组标题与 #2a2a2a 选中胶囊（自动避让 Color Tabs / Status Glow 着色）。",
+      "description": "对齐 Codex 侧边栏 30px 行高、淡灰小号分组标题与柔和选中态（自动避让 Color Tabs / Status Glow 着色）。",
       "default": true
     },
     {
       "key": "enableChatWidth",
       "type": "toggle",
       "label": "9. 对话阅读列居中最大宽度",
-      "description": "宽屏下让消息流与输入框按统一最大宽度居中对齐，与 Codex 桌面端阅读比例一致。",
+      "description": "宽屏下按 Codex 原版列宽（默认 768px / 48rem）居中对齐消息流与输入框。",
       "default": true
     },
     {
@@ -158,11 +158,11 @@
       "label": "对话区最大宽度",
       "description": "仅在开启「对话阅读列居中最大宽度」时生效。",
       "options": [
-        { "value": "800", "label": "Codex 标准 800px" },
-        { "value": "920", "label": "适中 920px" },
-        { "value": "1080", "label": "宽屏 1080px" }
+        { "value": "672", "label": "Codex 紧凑 672px（42rem）" },
+        { "value": "768", "label": "Codex 标准 768px（48rem，推荐）" },
+        { "value": "920", "label": "宽屏 920px" }
       ],
-      "default": "800"
+      "default": "768"
     },
     {
       "key": "enableMicroChrome",
