@@ -100,6 +100,7 @@ function activate(api) {
       --umm-toast-border: rgba(251, 191, 36, 0.52);
       --umm-toast-fg: #FEF3C7;
       --umm-swatch: #F59E0B;
+      --umm-swatch-alt: #818CF8;
     }
     [data-umm-root][data-scheme="amber"][data-theme="light"] {
       --umm-accent: #D97706;
@@ -127,6 +128,7 @@ function activate(api) {
       --umm-toast-border: rgba(245, 158, 11, 0.5);
       --umm-toast-fg: #FFFBEB;
       --umm-swatch: #D97706;
+      --umm-swatch-alt: #4F46E5;
     }
 
     /* Scheme B (Bright Slate Indigo, Dark & Light) */
@@ -156,6 +158,7 @@ function activate(api) {
       --umm-toast-border: rgba(165, 180, 252, 0.52);
       --umm-toast-fg: #EEF2FF;
       --umm-swatch: #818CF8;
+      --umm-swatch-alt: #F59E0B;
     }
     [data-umm-root][data-scheme="indigo"][data-theme="light"] {
       --umm-accent: #4F46E5;
@@ -183,6 +186,7 @@ function activate(api) {
       --umm-toast-border: rgba(129, 140, 248, 0.5);
       --umm-toast-fg: #EEF2FF;
       --umm-swatch: #4F46E5;
+      --umm-swatch-alt: #D97706;
     }
 
     [data-umm-root][hidden] { display: none !important; }
@@ -588,19 +592,43 @@ function activate(api) {
       color: var(--umm-accent-text);
       background: var(--umm-accent-soft);
     }
+    [data-umm-drawer][data-compact="1"] .umm-drw-head {
+      padding: 9px 8px 8px;
+      gap: 4px;
+    }
+    [data-umm-drawer][data-compact="1"] .umm-drw-title {
+      gap: 4px;
+    }
+    [data-umm-drawer][data-compact="1"] .umm-icon-btn {
+      height: 22px;
+      min-width: 22px;
+      padding: 0 4px;
+    }
     [data-umm-drawer][data-compact="1"] .umm-sort-lbl {
       display: none;
     }
+    .umm-scheme-btn {
+      height: 22px;
+      min-width: 22px;
+      padding: 0;
+      flex-shrink: 0;
+      background: var(--umm-accent-soft);
+      border: 1px solid color-mix(in srgb, var(--umm-accent) 30%, transparent);
+    }
+    .umm-scheme-btn:hover {
+      border-color: var(--umm-accent);
+      background: color-mix(in srgb, var(--umm-accent) 26%, transparent);
+    }
     .umm-swatch-dot {
-      width: 9px;
-      height: 9px;
+      width: 11px;
+      height: 11px;
       border-radius: 999px;
-      background: var(--umm-swatch);
-      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--umm-fg) 26%, transparent);
+      background: linear-gradient(135deg, var(--umm-swatch) 52%, var(--umm-swatch-alt) 52%);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--umm-fg) 24%, transparent);
       transition: transform 120ms ease;
     }
-    .umm-icon-btn:hover .umm-swatch-dot {
-      transform: scale(1.14);
+    .umm-scheme-btn:hover .umm-swatch-dot {
+      transform: scale(1.12);
     }
 
     .umm-search-wrap {
@@ -1635,14 +1663,9 @@ function activate(api) {
   drwTitle.appendChild(drwTitleIco);
   drwTitle.appendChild(drwTitleText);
   drwTitle.appendChild(drwCountChip);
-  drwHead.appendChild(drwTitle);
-
-  const drwActions = document.createElement("div");
-  drwActions.className = "umm-drw-actions";
-
   const schemeBtn = document.createElement("button");
   schemeBtn.type = "button";
-  schemeBtn.className = "umm-icon-btn";
+  schemeBtn.className = "umm-icon-btn umm-scheme-btn";
   schemeBtn.innerHTML = '<span class="umm-swatch-dot"></span>';
   schemeBtn.addEventListener("click", () => {
     colorScheme = colorScheme === "amber" ? "indigo" : "amber";
@@ -1650,6 +1673,12 @@ function activate(api) {
     applyThemeAndDockAttrs();
     updateSchemeBtn();
   });
+
+  drwHead.appendChild(drwTitle);
+  drwHead.appendChild(schemeBtn);
+
+  const drwActions = document.createElement("div");
+  drwActions.className = "umm-drw-actions";
 
   const dockBtn = document.createElement("button");
   dockBtn.type = "button";
@@ -1696,7 +1725,6 @@ function activate(api) {
   closeBtn.innerHTML = ICONS.close;
   closeBtn.addEventListener("click", () => toggleDrawer(false));
 
-  drwActions.appendChild(schemeBtn);
   drwActions.appendChild(dockBtn);
   drwActions.appendChild(sortBtn);
   drwActions.appendChild(pinBtn);

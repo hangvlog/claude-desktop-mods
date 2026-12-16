@@ -1,7 +1,7 @@
 {
   "id": "user-message-minimap",
   "name": "我的消息缩略图 (User Message Minimap)",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "在会话中自动挂载仅展示本人发送消息的悬浮导航面板与贴边刻线缩略图，支持自由 2D 拖动定位、8 向边缘与四角缩放（自动持久化）、双高对比配色切换、悬停预览、视口同步高亮、关键词筛选与一键跳转定位。",
   "author": "hangvlog",
   "icon": { "symbol": "list.bullet.indent", "color": "#F59E0B" },
