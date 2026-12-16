@@ -1,7 +1,7 @@
 {
   "id": "tab-zh-cn",
   "name": "界面与菜单汉化 (ZH-CN)",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "对 Claude 桌面端的标签页、侧边栏导航、输入框占位符与底栏、设置页、右键/下拉菜单及工具折叠摘要进行高频纯中文汉化（原位替换叶节点文本，严格隔离正文/代码/终端与项目会话名，内置 O(1) 剪枝与异常熔断还原）。",
   "author": "hangvlog",
   "icon": { "symbol": "character.book.closed.fill", "color": "#10B981" },

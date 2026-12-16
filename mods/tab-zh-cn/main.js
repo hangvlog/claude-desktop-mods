@@ -36,12 +36,37 @@ function activate(api) {
     "contenteditable",
   ];
 
+  const SYSTEM_GROUP_NAMES = new Set([
+    "Pinned",
+    "Pinned or active",
+    "Active",
+    "Active tasks",
+    "Recents",
+    "Scheduled",
+    "Routines",
+    "Archived",
+    "No folder",
+    "Ungrouped",
+  ]);
+  const SYSTEM_GROUP_KEYS = new Set([
+    "group:pinned",
+    "group:recents",
+    "group:scheduled",
+    "group:routines",
+    "group:active",
+    "group:archived",
+  ]);
+
   function isSelfBlacklisted(el, allowTranscriptChrome = false) {
     if (!el || el.nodeType !== 1) return true;
     if (SKIP_TAGS.has(el.tagName)) return true;
     for (let i = 0; i < SKIP_ATTRS.length; i++) {
       const attr = SKIP_ATTRS[i];
-      if (allowTranscriptChrome && attr === "data-transcript-row") continue;
+      if (allowTranscriptChrome && (attr === "data-transcript-row" || attr === "data-pane-body")) continue;
+      if (attr === "data-group-name") {
+        if (el.hasAttribute(attr) && !SYSTEM_GROUP_NAMES.has((el.getAttribute(attr) || "").trim())) return true;
+        continue;
+      }
       if (el.hasAttribute(attr)) return true;
     }
     const cds = el.getAttribute("data-cds");
@@ -52,10 +77,10 @@ function activate(api) {
       || rk.startsWith("scheduled-task:")
       || rk.startsWith("chat:")
       || rk.startsWith("session:")
-      || rk.startsWith("group:")
+      || (rk.startsWith("group:") && !SYSTEM_GROUP_KEYS.has(rk.toLowerCase()))
     )) return true;
     const tid = el.getAttribute("data-testid");
-    if (tid === "assistant-message" || tid === "user-message") return true;
+    if (tid === "user-message" || (!allowTranscriptChrome && tid === "assistant-message")) return true;
     const cls = typeof el.className === "string" ? el.className : "";
     if (cls && (cls.includes("xterm") || cls.includes("monaco-editor") || cls.includes("cm-editor") || cls.includes("ProseMirror"))) return true;
     return false;
@@ -118,8 +143,10 @@ function activate(api) {
   ];
   // Surgical narrow selectors for collapsed tool-call summaries (never scans prose/code!)
   const TOOL_SUMMARY_SELECTOR = [
-    '[data-cds="TurnStatus"]',
-    '[data-epitaxy-transcript-region] button:not([data-cds="Prose"] button)',
+    '[data-cds="TurnStatus"] [data-cds-row-toggle]',
+    '[data-cds="TurnStatusStep"] [data-cds-row-toggle]',
+    '[data-cds="TurnStatus"] button',
+    '[data-autoscroll-container] button[aria-expanded]',
   ].join(", ");
 
   const SCOPE_ROOT_GROUPS = {
@@ -198,6 +225,8 @@ function activate(api) {
     "Sessions": "会话",
     "Threads": "会话",
     "Active threads": "活跃会话",
+    "Active tasks": "活跃任务",
+    "Pinned or active": "置顶或活跃",
     "Active": "活跃",
     "All": "全部",
     "Pinned": "置顶",
