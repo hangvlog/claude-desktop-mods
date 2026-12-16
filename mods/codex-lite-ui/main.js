@@ -216,12 +216,19 @@ function activate(api) {
             margin-top: ${mergeActionsIntoChin ? "4px" : "2px"} !important;
             padding-top: ${mergeActionsIntoChin ? "6px" : "5px"} !important;
             padding-bottom: ${mergeActionsIntoChin ? "0px" : "1px"} !important;
-            ${mergeActionsIntoChin ? "min-height: 30px !important; display: flex !important; align-items: center !important; padding-left: 34px !important; padding-right: 40px !important;" : ""}
+            ${mergeActionsIntoChin ? "min-height: 28px !important; display: flex !important; align-items: center !important; padding-left: 34px !important; padding-right: 40px !important;" : ""}
           }
           ${mergeActionsIntoChin ? `
-          html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] > div {
+          html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] > div,
+          html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] > div > div {
             width: 100% !important;
             min-width: 0 !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+            display: flex !important;
+            align-items: center !important;
           }
           ` : ""}
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"],
@@ -262,24 +269,24 @@ function activate(api) {
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerActions"] > :first-child:not([data-cds-part="actions-trailing"]) {
               position: absolute !important;
               left: 10px !important;
-              bottom: 5px !important;
+              bottom: 6px !important;
               z-index: 3 !important;
               margin: 0 !important;
               padding: 0 !important;
               display: flex !important;
               align-items: center !important;
-              height: 30px !important;
+              height: 28px !important;
             }
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerActions"] > [data-cds-part="actions-trailing"] {
               position: absolute !important;
               right: 10px !important;
-              bottom: 5px !important;
+              bottom: 6px !important;
               z-index: 3 !important;
               margin: 0 !important;
               padding: 0 !important;
               display: flex !important;
               align-items: center !important;
-              height: 30px !important;
+              height: 28px !important;
             }
             /* Landing / Chin-less composer fallback: keep 2-row layout inside composer-card */
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
