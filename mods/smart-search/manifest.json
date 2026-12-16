@@ -1,7 +1,7 @@
 {
   "id": "smart-search",
   "name": "增强搜索 (Smart Search)",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (1d / 2d / 3d / 7d / 30d / All) with incremental cross-window caching, clean user-message-only search, full Scheduled Tasks (定时任务) transcript & report search, reverse-chronological Message History timeline with project filters & copy, and one-click jump & highlight.",
   "author": "hangvlog",
   "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },
