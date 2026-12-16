@@ -18,6 +18,7 @@ function activate(api) {
     userBubbleColorStrength: String(s.userBubbleColorStrength || "medium"),
     enableComposerStyle: s.enableComposerStyle !== false,
     composerRadius: Math.max(8, Math.min(28, Number(s.composerRadius) || 22)),
+    composerBottomOffsetPx: Math.max(0, Math.min(64, s.composerBottomOffsetPx !== undefined ? Number(s.composerBottomOffsetPx) : 18)),
     composerUnifyChin: s.composerUnifyChin !== false,
     composerBlueSend: s.composerBlueSend !== false,
     enableShiftLeft: s.enableShiftLeft !== false,
@@ -220,6 +221,18 @@ function activate(api) {
           html[data-cdm-cxl-mode] [data-cds-part="composer-card"],
           html[data-cdm-cxl-mode] [data-testid="messages-compose-card"] {
             border-radius: ${r} !important;
+          }
+        `);
+      }
+
+      if (opts.composerBottomOffsetPx > 0) {
+        const lift = `${opts.composerBottomOffsetPx}px`;
+        parts.push(`
+          html[data-cdm-cxl-mode] [data-epitaxy-chat-column] {
+            padding-bottom: ${lift} !important;
+          }
+          html[data-cdm-cxl-mode] [data-claude-chat-column] [data-composer-card-holder] {
+            margin-bottom: ${lift} !important;
           }
         `);
       }

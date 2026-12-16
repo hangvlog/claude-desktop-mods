@@ -463,7 +463,9 @@ function activate(api) {
       position: fixed;
       pointer-events: auto;
       width: 296px;
-      max-width: min(296px, 46vw);
+      min-width: 216px;
+      max-width: min(640px, 78vw);
+      min-height: 180px;
       display: flex;
       flex-direction: column;
       border-radius: 14px;
@@ -479,13 +481,47 @@ function activate(api) {
     [data-umm-root][data-dock="left"] [data-umm-drawer] {
       animation: umm-pop-right 140ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    [data-umm-drawer][data-dragging="1"] {
+    [data-umm-drawer][data-dragging="1"],
+    [data-umm-drawer][data-resizing="1"] {
       animation: none;
       opacity: 0.96;
       border-color: var(--umm-accent);
       user-select: none;
     }
     [data-umm-drawer][hidden] { display: none !important; }
+
+    /* 8-way edge & corner resize hit areas */
+    .umm-resize {
+      position: absolute;
+      z-index: 6;
+      touch-action: none;
+    }
+    .umm-resize[data-dir="n"]  { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+    .umm-resize[data-dir="s"]  { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+    .umm-resize[data-dir="e"]  { top: 10px; bottom: 10px; right: 0; width: 6px; cursor: ew-resize; }
+    .umm-resize[data-dir="w"]  { top: 10px; bottom: 10px; left: 0; width: 6px; cursor: ew-resize; }
+    .umm-resize[data-dir="nw"] { top: 0; left: 0; width: 13px; height: 13px; cursor: nwse-resize; }
+    .umm-resize[data-dir="ne"] { top: 0; right: 0; width: 13px; height: 13px; cursor: nesw-resize; }
+    .umm-resize[data-dir="sw"] { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+    .umm-resize[data-dir="se"] { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+    .umm-resize[data-dir="se"]::after {
+      content: "";
+      position: absolute;
+      right: 3px;
+      bottom: 3px;
+      width: 8px;
+      height: 8px;
+      border-right: 1.8px solid var(--umm-muted);
+      border-bottom: 1.8px solid var(--umm-muted);
+      border-bottom-right-radius: 3px;
+      opacity: 0.45;
+      transition: opacity 120ms ease, border-color 120ms ease;
+    }
+    .umm-resize[data-dir="se"]:hover::after,
+    [data-umm-drawer][data-resizing="1"] .umm-resize[data-dir="se"]::after {
+      opacity: 1;
+      border-color: var(--umm-accent);
+    }
 
     .umm-accent-bar {
       height: 2.5px;
@@ -1443,12 +1479,34 @@ function activate(api) {
   let drawerTopOffset = (typeof storedDrawerTopOffset === "number" && Number.isFinite(storedDrawerTopOffset))
     ? storedDrawerTopOffset
     : null;
+  const storedDrawerPos = api.storage.get("drawerPos");
+  let drawerPos = (
+    storedDrawerPos && typeof storedDrawerPos === "object"
+    && (storedDrawerPos.anchor === "left" || storedDrawerPos.anchor === "right")
+    && typeof storedDrawerPos.offsetX === "number" && Number.isFinite(storedDrawerPos.offsetX)
+    && typeof storedDrawerPos.offsetY === "number" && Number.isFinite(storedDrawerPos.offsetY)
+  ) ? {
+    anchor: storedDrawerPos.anchor,
+    offsetX: Math.max(8, Math.round(storedDrawerPos.offsetX)),
+    offsetY: Math.max(8, Math.round(storedDrawerPos.offsetY)),
+  } : null;
+  const storedDrawerSize = api.storage.get("drawerSize");
+  let drawerSize = (
+    storedDrawerSize && typeof storedDrawerSize === "object"
+    && (storedDrawerSize.w === null || (typeof storedDrawerSize.w === "number" && Number.isFinite(storedDrawerSize.w)))
+    && (storedDrawerSize.h === null || (typeof storedDrawerSize.h === "number" && Number.isFinite(storedDrawerSize.h)))
+  ) ? {
+    w: storedDrawerSize.w !== null ? Math.max(216, Math.min(640, Math.round(storedDrawerSize.w))) : null,
+    h: storedDrawerSize.h !== null ? Math.max(180, Math.min(1100, Math.round(storedDrawerSize.h))) : null,
+  } : null;
   const storedRailTopRatio = api.storage.get("railTopRatio");
   let railTopRatio = (typeof storedRailTopRatio === "number" && Number.isFinite(storedRailTopRatio))
     ? Math.max(0.12, Math.min(0.88, storedRailTopRatio))
     : 0.5;
   let isDragging = false;
+  let isResizing = false;
   let activeDragCleanup = null;
+  let activeResizeCleanup = null;
   let suppressClickUntil = 0;
 
   let curSid = "";
@@ -1562,7 +1620,7 @@ function activate(api) {
 
   const drwHead = document.createElement("div");
   drwHead.className = "umm-drw-head";
-  drwHead.title = "按住可拖动位置并在左右边缘吸附 · 双击恢复默认高度";
+  drwHead.title = "按住可自由拖动位置（靠边自动微吸附）· 拖边缘/四角可缩放尺寸 · 双击恢复默认位置与尺寸";
 
   const drwTitle = document.createElement("div");
   drwTitle.className = "umm-drw-title";
@@ -1599,6 +1657,10 @@ function activate(api) {
   dockBtn.addEventListener("click", () => {
     dockSide = dockSide === "right" ? "left" : "right";
     api.storage.set("dockSide", dockSide);
+    if (drawerPos) {
+      drawerPos = { anchor: dockSide, offsetX: 12, offsetY: drawerPos.offsetY };
+      api.storage.set("drawerPos", drawerPos);
+    }
     applyThemeAndDockAttrs();
     updateDockBtn();
     applyVisibilityAndPosition();
@@ -1692,8 +1754,24 @@ function activate(api) {
 
   const drwFootEl = document.createElement("div");
   drwFootEl.className = "umm-drw-foot";
-  drwFootEl.innerHTML = `<span>仅展示你发送的消息</span><span>${SHORTCUT_LABEL ? `<kbd>${SHORTCUT_LABEL}</kbd> 收起` : "点击定位"}</span>`;
+  const drwFootLeftEl = document.createElement("span");
+  drwFootLeftEl.textContent = "拖拽移位 · 边缘缩放";
+  const drwFootRightEl = document.createElement("span");
+  drwFootRightEl.innerHTML = SHORTCUT_LABEL ? `<kbd>${SHORTCUT_LABEL}</kbd> 收起` : "点击定位";
+  drwFootEl.appendChild(drwFootLeftEl);
+  drwFootEl.appendChild(drwFootRightEl);
   drawerEl.appendChild(drwFootEl);
+
+  const RESIZE_DIRS = ["n", "s", "e", "w", "nw", "ne", "sw", "se"];
+  const resizeHandles = [];
+  for (const dir of RESIZE_DIRS) {
+    const h = document.createElement("div");
+    h.className = "umm-resize";
+    h.setAttribute("data-dir", dir);
+    h.title = "拖动调整浮窗大小（双击标题栏恢复默认）";
+    drawerEl.appendChild(h);
+    resizeHandles.push(h);
+  }
 
   rootEl.appendChild(drawerEl);
 
@@ -1758,9 +1836,22 @@ function activate(api) {
     snapGuideEl.hidden = false;
   }
 
+  function computeDrawerPosFromRect(boxLeft, boxTop, boxW, regRect) {
+    const centerX = boxLeft + boxW * 0.5;
+    const anchor = centerX < (regRect.left + regRect.width * 0.5) ? "left" : "right";
+    let offsetX = anchor === "left"
+      ? Math.round(boxLeft - regRect.left)
+      : Math.round(regRect.right - (boxLeft + boxW));
+    // Gentle magnetic snap when released very close to left/right edge
+    if (offsetX <= 20) offsetX = 12;
+    offsetX = Math.max(8, offsetX);
+    const offsetY = Math.max(8, Math.round(boxTop - regRect.top));
+    return { anchor, offsetX, offsetY };
+  }
+
   function attachEdgeDrag(handleEl, targetEl, kind, ignoreSelector) {
     handleEl.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || isResizing) return;
       if (ignoreSelector && e.target.closest?.(ignoreSelector)) return;
       const region = findTranscriptRegion();
       if (!region) return;
@@ -1785,16 +1876,25 @@ function activate(api) {
         suppressClickUntil = Date.now() + 260;
 
         if (commit) {
-          dockSide = previewSide;
-          api.storage.set("dockSide", dockSide);
           const freshRegion = findTranscriptRegion();
           const r = freshRegion ? freshRegion.getBoundingClientRect() : regRect;
-          if (kind === "rail") {
+          if (kind === "drawer") {
+            drawerPos = computeDrawerPosFromRect(currentLeft, currentTop, startRect.width, r);
+            dockSide = drawerPos.anchor;
+            drawerTopOffset = drawerPos.offsetY;
+            api.storage.set("dockSide", dockSide);
+            api.storage.set("drawerPos", drawerPos);
+            api.storage.set("drawerTopOffset", drawerTopOffset);
+          } else if (kind === "rail") {
+            dockSide = previewSide;
+            api.storage.set("dockSide", dockSide);
             const centerY = currentTop + startRect.height * 0.5;
             const ratio = r.height > 40 ? (centerY - r.top) / r.height : 0.5;
             railTopRatio = Math.max(0.14, Math.min(0.86, Number(ratio.toFixed(3))));
             api.storage.set("railTopRatio", railTopRatio);
           } else {
+            dockSide = previewSide;
+            api.storage.set("dockSide", dockSide);
             const offset = Math.max(8, Math.round(currentTop - r.top));
             drawerTopOffset = offset;
             api.storage.set("drawerTopOffset", drawerTopOffset);
@@ -1821,7 +1921,7 @@ function activate(api) {
         const freshRegion = findTranscriptRegion();
         const r = freshRegion ? freshRegion.getBoundingClientRect() : regRect;
         const minL = Math.max(8, Math.round(r.left) + 8);
-        const maxL = Math.max(minL, Math.round(r.right - startRect.width) - 8);
+        const maxL = Math.max(minL, Math.round(Math.min(window.innerWidth, r.right) - startRect.width) - 8);
         const minT = Math.max(50, Math.round(r.top) + 8);
         const maxT = Math.max(minT, Math.round(window.innerHeight - Math.min(startRect.height, 140) - 12));
         currentLeft = Math.max(minL, Math.min(maxL, Math.round(startRect.left + dx)));
@@ -1830,7 +1930,15 @@ function activate(api) {
         targetEl.style.top = `${currentTop}px`;
         const centerX = currentLeft + startRect.width * 0.5;
         previewSide = centerX < (r.left + r.width * 0.5) ? "left" : "right";
-        updateSnapGuide(previewSide, r);
+        if (kind === "drawer") {
+          const distLeft = currentLeft - r.left;
+          const distRight = r.right - (currentLeft + startRect.width);
+          if (distLeft <= 20) updateSnapGuide("left", r);
+          else if (distRight <= 20) updateSnapGuide("right", r);
+          else snapGuideEl.hidden = true;
+        } else {
+          updateSnapGuide(previewSide, r);
+        }
       };
 
       const onUp = () => finish(true);
@@ -1844,15 +1952,136 @@ function activate(api) {
     });
   }
 
+  function attachDrawerResize() {
+    for (const handle of resizeHandles) {
+      handle.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || isDragging) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dir = handle.getAttribute("data-dir") || "se";
+        const region = findTranscriptRegion();
+        if (!region) return;
+        const regRect = region.getBoundingClientRect();
+        const startRect = drawerEl.getBoundingClientRect();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const hasW = dir.includes("w");
+        const hasE = dir.includes("e");
+        const hasN = dir.includes("n");
+        const hasS = dir.includes("s");
+
+        const minW = 216;
+        const maxW = Math.max(minW, Math.min(640, Math.round(regRect.width * 0.78)));
+        const minH = 180;
+        const minTopBound = Math.max(50, Math.round(regRect.top) + 8);
+        const maxBottomBound = Math.min(window.innerHeight - 10, Math.round(regRect.bottom) - 8);
+        const minLeftBound = Math.max(8, Math.round(regRect.left) + 8);
+        const maxRightBound = Math.min(window.innerWidth - 8, Math.round(regRect.right) - 8);
+
+        let curLeft = Math.round(startRect.left);
+        let curTop = Math.round(startRect.top);
+        let curW = Math.round(startRect.width);
+        let curH = Math.round(startRect.height);
+
+        isResizing = true;
+        drawerEl.setAttribute("data-resizing", "1");
+        drawerEl.style.right = "";
+        drawerEl.style.left = `${curLeft}px`;
+        drawerEl.style.top = `${curTop}px`;
+        drawerEl.style.width = `${curW}px`;
+        drawerEl.style.height = `${curH}px`;
+        drawerEl.style.maxHeight = `${Math.max(minH, window.innerHeight - 64)}px`;
+
+        const finish = (commit) => {
+          window.removeEventListener("pointermove", onMove, true);
+          window.removeEventListener("pointerup", onUp, true);
+          window.removeEventListener("pointercancel", onCancel, true);
+          activeResizeCleanup = null;
+          isResizing = false;
+          drawerEl.removeAttribute("data-resizing");
+          drwFootLeftEl.textContent = "拖拽移位 · 边缘缩放";
+          suppressClickUntil = Date.now() + 180;
+
+          if (commit) {
+            const freshRegion = findTranscriptRegion();
+            const r = freshRegion ? freshRegion.getBoundingClientRect() : regRect;
+            drawerSize = { w: curW, h: curH };
+            api.storage.set("drawerSize", drawerSize);
+            drawerPos = computeDrawerPosFromRect(curLeft, curTop, curW, r);
+            dockSide = drawerPos.anchor;
+            drawerTopOffset = drawerPos.offsetY;
+            api.storage.set("dockSide", dockSide);
+            api.storage.set("drawerPos", drawerPos);
+            api.storage.set("drawerTopOffset", drawerTopOffset);
+            applyThemeAndDockAttrs();
+            updateDockBtn();
+          }
+          applyVisibilityAndPosition();
+        };
+
+        const onMove = (ev) => {
+          ev.preventDefault();
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+
+          let nextLeft = Math.round(startRect.left);
+          let nextRight = Math.round(startRect.right);
+          let nextTop = Math.round(startRect.top);
+          let nextBottom = Math.round(startRect.bottom);
+
+          if (hasE) {
+            nextRight = Math.max(nextLeft + minW, Math.min(maxRightBound, Math.min(nextLeft + maxW, Math.round(startRect.right + dx))));
+          }
+          if (hasW) {
+            nextLeft = Math.min(nextRight - minW, Math.max(minLeftBound, Math.max(nextRight - maxW, Math.round(startRect.left + dx))));
+          }
+          if (hasS) {
+            nextBottom = Math.max(nextTop + minH, Math.min(maxBottomBound, Math.round(startRect.bottom + dy)));
+          }
+          if (hasN) {
+            nextTop = Math.min(nextBottom - minH, Math.max(minTopBound, Math.round(startRect.top + dy)));
+          }
+
+          curLeft = nextLeft;
+          curTop = nextTop;
+          curW = Math.max(minW, nextRight - nextLeft);
+          curH = Math.max(minH, nextBottom - nextTop);
+
+          drawerEl.style.left = `${curLeft}px`;
+          drawerEl.style.top = `${curTop}px`;
+          drawerEl.style.width = `${curW}px`;
+          drawerEl.style.height = `${curH}px`;
+          drawerEl.setAttribute("data-compact", curW < 268 ? "1" : "0");
+          drwFootLeftEl.textContent = `${curW} × ${curH}px`;
+        };
+
+        const onUp = () => finish(true);
+        const onCancel = () => finish(false);
+
+        if (activeResizeCleanup) activeResizeCleanup();
+        activeResizeCleanup = () => finish(false);
+        window.addEventListener("pointermove", onMove, true);
+        window.addEventListener("pointerup", onUp, true);
+        window.addEventListener("pointercancel", onCancel, true);
+      });
+    }
+  }
+
   attachEdgeDrag(drwHead, drawerEl, "drawer", "button, input");
   attachEdgeDrag(railEl, railEl, "rail", ".umm-tick-btn, .umm-rail-step");
   attachEdgeDrag(pillBtn, pillBtn, "pill", null);
+  attachDrawerResize();
 
   drwHead.addEventListener("dblclick", (e) => {
     if (e.target.closest?.("button, input")) return;
     drawerTopOffset = null;
+    drawerPos = null;
+    drawerSize = null;
     api.storage.set("drawerTopOffset", null);
+    api.storage.set("drawerPos", null);
+    api.storage.set("drawerSize", null);
     applyVisibilityAndPosition();
+    showToast("已恢复浮窗默认位置与尺寸", 1600);
   });
 
   // ---- Toast & target highlight ----
@@ -2524,7 +2753,7 @@ function activate(api) {
   }
 
   function applyVisibilityAndPosition() {
-    if (isDragging) return;
+    if (isDragging || isResizing) return;
     const sid = currentSessionId();
     const region = findTranscriptRegion();
     const shouldShow = Boolean(
@@ -2573,23 +2802,47 @@ function activate(api) {
       pillBtn.hidden = true;
       hidePreview();
       drawerEl.hidden = false;
-      const preferredW = dockSide === "left" && rect.width < 1080
+      const maxAllowedW = Math.max(216, Math.min(640, Math.round(rect.width * 0.78)));
+      const defaultW = dockSide === "left" && rect.width < 1080
         ? (rect.width < 900 ? 236 : 260)
         : 296;
-      const drawerW = Math.min(preferredW, Math.max(216, Math.round(rect.width * 0.44)));
+      const drawerW = drawerSize?.w
+        ? Math.max(216, Math.min(maxAllowedW, drawerSize.w))
+        : Math.min(defaultW, Math.max(216, Math.round(rect.width * 0.44)));
       drawerEl.style.width = `${drawerW}px`;
       drawerEl.setAttribute("data-compact", drawerW < 268 ? "1" : "0");
 
+      const minTop = Math.max(54, Math.round(rect.top) + 8);
       const defaultTop = Math.max(54, Math.round(rect.top) + 14);
-      const maxTop = Math.max(defaultTop, Math.round(window.innerHeight - 230));
-      const topPx = drawerTopOffset !== null
-        ? Math.max(54, Math.min(maxTop, Math.round(rect.top) + drawerTopOffset))
+      const maxTop = Math.max(minTop, Math.round(window.innerHeight - 196));
+      const rawOffsetY = drawerPos ? drawerPos.offsetY : drawerTopOffset;
+      const topPx = rawOffsetY !== null
+        ? Math.max(minTop, Math.min(maxTop, Math.round(rect.top) + rawOffsetY))
         : defaultTop;
-      const availH = Math.max(210, Math.round(Math.min(rect.bottom, window.innerHeight) - topPx - 14));
-      const maxH = Math.min(600, availH);
-      applyEdgeX(drawerEl);
+
+      const availH = Math.max(180, Math.round(Math.min(rect.bottom, window.innerHeight) - topPx - 12));
+      if (drawerSize?.h) {
+        const clampedH = Math.max(180, Math.min(availH, drawerSize.h));
+        drawerEl.style.height = `${clampedH}px`;
+        drawerEl.style.maxHeight = `${availH}px`;
+      } else {
+        drawerEl.style.height = "";
+        drawerEl.style.maxHeight = `${Math.min(600, availH)}px`;
+      }
+
+      if (drawerPos) {
+        const minL = Math.max(8, Math.round(rect.left) + 8);
+        const maxL = Math.max(minL, Math.round(Math.min(window.innerWidth, rect.right) - drawerW) - 8);
+        const desiredLeft = drawerPos.anchor === "left"
+          ? Math.round(rect.left + drawerPos.offsetX)
+          : Math.round(rect.right - drawerPos.offsetX - drawerW);
+        const clampedLeft = Math.max(minL, Math.min(maxL, desiredLeft));
+        drawerEl.style.left = `${clampedLeft}px`;
+        drawerEl.style.right = "";
+      } else {
+        applyEdgeX(drawerEl);
+      }
       drawerEl.style.top = `${topPx}px`;
-      drawerEl.style.maxHeight = `${maxH}px`;
     } else if (DEFAULT_MODE === "pill") {
       drawerEl.hidden = true;
       railEl.hidden = true;
@@ -2948,6 +3201,8 @@ function activate(api) {
       dockSide,
       colorScheme,
       drawerTopOffset,
+      drawerPos,
+      drawerSize,
       railTopRatio,
       drawerOpen,
       pinned,
@@ -2992,6 +3247,7 @@ function activate(api) {
   api.onCleanup(() => {
     fetchSeq += 1;
     if (activeDragCleanup) activeDragCleanup();
+    if (activeResizeCleanup) activeResizeCleanup();
     if (activeLocateCancel) activeLocateCancel();
     if (ipcRefreshTimer) clearTimeout(ipcRefreshTimer);
     if (toastTimer) clearTimeout(toastTimer);

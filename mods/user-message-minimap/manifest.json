@@ -1,8 +1,8 @@
 {
   "id": "user-message-minimap",
   "name": "我的消息缩略图 (User Message Minimap)",
-  "version": "1.1.0",
-  "description": "Automatically shows a sleek left/right-dockable minimap and expandable outline of ONLY your sent messages inside every session, with switchable high-contrast color schemes, drag-to-snap positioning, hover preview, active viewport sync, instant filtering, and one-click jump.",
+  "version": "1.2.0",
+  "description": "Automatically shows a sleek free-floating & edge-dockable minimap and expandable outline of ONLY your sent messages inside every session, supporting free 2D drag positioning, 8-way edge/corner resizing with persistent size & position, switchable high-contrast color schemes, hover preview, active viewport sync, instant filtering, and one-click jump.",
   "author": "hangvlog",
   "icon": { "symbol": "list.bullet.indent", "color": "#F59E0B" },
   "main": "main.js",
