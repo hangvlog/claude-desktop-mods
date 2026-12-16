@@ -1,8 +1,8 @@
 {
   "id": "topic-board",
-  "name": "Topic Board",
-  "version": "1.0.1",
-  "description": "Bubble-style Topic focus board inside Claude Desktop: organize sessions into proportional colored Topic spaces with drag-and-drop and live status sync.",
+  "name": "主题看板 (Topic Board)",
+  "version": "1.0.2",
+  "description": "内置于 Claude 桌面端的 Bubble 风格主题关注看板：支持按关注权重比例铺满的彩色主题空间、完整双向拖拽整理会话与实时活跃状态同步。",
   "author": "imfangs",
   "icon": { "symbol": "square.grid.2x2.fill", "color": "#7FA3B8" },
   "main": "main.js",
@@ -11,38 +11,38 @@
     {
       "key": "defaultLayout",
       "type": "choice",
-      "label": "Default board layout",
-      "description": "Bubble treemap scales each Topic by attention weight & session count; Grid keeps uniform cards.",
+      "label": "默认看板布局",
+      "description": "面积铺满（Treemap）按权重与会话数缩放各主题大小；规整网格保持等宽卡片。",
       "options": [
-        { "value": "bubble", "label": "Bubble 面积铺满 (Treemap)" },
-        { "value": "grid", "label": "规整网格 (Bento Grid)" }
+        { "value": "bubble", "label": "Bubble 面积铺满（Treemap）" },
+        { "value": "grid", "label": "规整网格（Bento Grid）" }
       ],
       "default": "bubble"
     },
     {
       "key": "appearance",
       "type": "choice",
-      "label": "Board surface style",
-      "description": "Visual tone for the Topic Board workspace.",
+      "label": "看板外观风格",
+      "description": "主题看板工作区的色彩基调。",
       "options": [
-        { "value": "auto", "label": "跟随系统深浅 (Auto)" },
-        { "value": "herbarium", "label": "纸上花园 · 温润浅色 (Herbarium)" },
-        { "value": "night", "label": "静夜 · 深蓝灰 (Night)" }
+        { "value": "auto", "label": "跟随系统深浅" },
+        { "value": "herbarium", "label": "纸上花园 · 温润浅色" },
+        { "value": "night", "label": "静夜 · 深蓝灰" }
       ],
       "default": "auto"
     },
     {
       "key": "toggleShortcut",
       "type": "shortcut",
-      "label": "Open / close Topic Board shortcut",
-      "description": "Click to record a shortcut that opens or closes the Topic Board overlay.",
+      "label": "打开 / 关闭主题看板快捷键",
+      "description": "点击录制用于快速展开或收起主题看板的快捷键。",
       "default": "Alt+KeyT"
     },
     {
       "key": "closeOnOpenSession",
       "type": "toggle",
-      "label": "Close board when opening a session",
-      "description": "Automatically hides the Topic Board as soon as you click a session to jump into it.",
+      "label": "打开会话后自动收起看板",
+      "description": "点击任意会话跳转进入时自动隐藏主题看板。",
       "default": true
     }
   ],

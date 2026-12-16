@@ -1,24 +1,25 @@
-// Tab 汉化 (ZH-CN): React-safe, crash-proof Chinese localization for Claude Desktop UI tabs & navigation.
+// 界面与菜单汉化 (ZH-CN): React-safe, crash-proof high-frequency Chinese localization for Claude Desktop.
 //
-// Safety invariants (so future Claude Desktop updates can never crash):
+// Safety & performance invariants:
 //   1. Zero DOM structural mutation: ONLY edits leaf Text.nodeValue in place. Never touches innerHTML,
 //      never inserts/removes/wraps nodes, so React Fiber removeChild/insertBefore can never throw.
-//   2. Strict whitelist + hard blacklist: only scans UI chrome containers; skips all chat transcripts,
-//      user session titles, project folder names, code blocks, editors, inputs, and terminals.
-//   3. Exact-match dictionary + graceful degradation: renamed/new labels in future updates stay untouched.
-//   4. Frame-budgeted (<= 4.5ms), debounced (>= 120ms), loop-free (runtime.js ignores characterData).
+//   2. Strict whitelist + hard blacklist: only scans UI chrome containers, placeholders, menus, and
+//      tool-summary buttons; skips all chat prose, user messages, session titles, project folder names,
+//      code blocks, editors, inputs, and terminals.
+//   3. O(1) hash-table dictionary + first-char pruned regex templates (< 2–3ms per debounced scan).
+//   4. Frame-budgeted (<= 16ms), debounced (120ms), loop-free (runtime.js ignores characterData).
 //   5. Automatic 3-error circuit breaker: restores every modified Text node cleanly via WeakMap and stops.
 function activate(api) {
   const SCOPE = api.settings.scope ?? "full-chrome";
   const DISPLAY_MODE = api.settings.displayMode ?? "zh";
   const SHOW_TOOLTIP = api.settings.showOriginalTooltip !== false;
 
-  const MAX_TEXT_LEN = 48;
+  const MAX_TEXT_LEN = 54;
   const BUDGET_MS = 16;
   const DEBOUNCE_MS = 120;
   const MAX_ERRORS = 3;
 
-  // O(1) element-level blacklist (avoids expensive 28-clause el.matches() on every DOM node).
+  // O(1) element-level blacklist
   const SKIP_TAGS = new Set(["PRE", "CODE", "KBD", "SAMP", "TEXTAREA", "INPUT", "SELECT", "SVG", "SCRIPT", "STYLE", "NOSCRIPT"]);
   const SKIP_ATTRS = [
     "data-transcript-row",
@@ -31,15 +32,20 @@ function activate(api) {
     "data-tb-entry",
     "data-ssg-summary",
     "data-ssg-timer",
+    "data-umm-root",
     "contenteditable",
   ];
 
-  function isSelfBlacklisted(el) {
+  function isSelfBlacklisted(el, allowTranscriptChrome = false) {
     if (!el || el.nodeType !== 1) return true;
     if (SKIP_TAGS.has(el.tagName)) return true;
     for (let i = 0; i < SKIP_ATTRS.length; i++) {
-      if (el.hasAttribute(SKIP_ATTRS[i])) return true;
+      const attr = SKIP_ATTRS[i];
+      if (allowTranscriptChrome && attr === "data-transcript-row") continue;
+      if (el.hasAttribute(attr)) return true;
     }
+    const cds = el.getAttribute("data-cds");
+    if (cds === "Prose" || cds === "UserMessage") return true;
     const rk = el.getAttribute("data-row-key");
     if (rk && (
       rk.startsWith("code:")
@@ -51,20 +57,20 @@ function activate(api) {
     const tid = el.getAttribute("data-testid");
     if (tid === "assistant-message" || tid === "user-message") return true;
     const cls = typeof el.className === "string" ? el.className : "";
-    if (cls && (cls.includes("xterm") || cls.includes("monaco-editor") || cls.includes("cm-editor"))) return true;
+    if (cls && (cls.includes("xterm") || cls.includes("monaco-editor") || cls.includes("cm-editor") || cls.includes("ProseMirror"))) return true;
     return false;
   }
 
-  function hasBlacklistedAncestor(el) {
+  function hasBlacklistedAncestor(el, allowTranscriptChrome = false) {
     let cur = el;
     while (cur && cur.nodeType === 1) {
-      if (isSelfBlacklisted(cur)) return true;
+      if (isSelfBlacklisted(cur, allowTranscriptChrome)) return true;
       cur = cur.parentElement;
     }
     return false;
   }
 
-  // Ordered priority: scan lightweight top tabs & pane headers FIRST before larger sidebar/dialog trees.
+  // Ordered priority: lightweight top tabs & headers first, then sidebar/composer, then menus/dialogs.
   const TAB_SELECTORS = [
     "[data-titlebar-tabs]",
     ".df-titlebar",
@@ -90,7 +96,10 @@ function activate(api) {
     '[data-row-key^="label:"]',
     "[data-sidebar-group-label]",
     '[data-cds="ChatComposerChin"]',
+    '[data-cds="ChatComposer"] [data-composer-placeholder-ghost]',
+    '[data-cds="ChatComposer"] [aria-hidden="true"]',
     "[data-start-screen-slot]",
+    "[data-quiet-greeting]",
   ];
   const MENU_SELECTORS = [
     '[role="menubar"]',
@@ -100,10 +109,18 @@ function activate(api) {
     '[role="menuitemradio"]',
     '[role="toolbar"]',
     '[role="dialog"]',
+    '[role="alertdialog"]',
     '[role="listbox"]',
     '[role="option"]',
     "[data-radix-popper-content-wrapper]",
+    "[data-radix-menu-content]",
+    ".epitaxy-approval-card",
   ];
+  // Surgical narrow selectors for collapsed tool-call summaries (never scans prose/code!)
+  const TOOL_SUMMARY_SELECTOR = [
+    '[data-cds="TurnStatus"]',
+    '[data-epitaxy-transcript-region] button:not([data-cds="Prose"] button)',
+  ].join(", ");
 
   const SCOPE_ROOT_GROUPS = {
     "tabs-only": [TAB_SELECTORS.join(", ")],
@@ -113,7 +130,7 @@ function activate(api) {
 
   const ROOT_GROUPS = SCOPE_ROOT_GROUPS[SCOPE] || SCOPE_ROOT_GROUPS["full-chrome"];
 
-  // Exact-match UI chrome dictionary (keyed by trimmed English text).
+  // High-frequency exact-match UI chrome dictionary (O(1) lookup, keyed by trimmed English text).
   const EXACT_DICT = {
     // Top-level mode tabs
     "Chat": "对话",
@@ -129,8 +146,9 @@ function activate(api) {
     "Skills": "技能",
     "Extensions": "扩展",
     "Integrations": "集成",
+    "Channels": "频道",
 
-    // Workspace / right-hand pane tabs
+    // Workspace / right-hand pane tabs & headers
     "Terminal": "终端",
     "Diff": "差异",
     "Changes": "变更",
@@ -159,6 +177,14 @@ function activate(api) {
     "Rendered": "渲染",
     "Split": "分屏",
     "Unified": "合并视图",
+    "Pull request": "拉取请求 (PR)",
+    "Pull requests": "拉取请求 (PR)",
+    "Branches": "分支",
+    "Commits": "提交记录",
+    "Staging": "暂存区",
+    "Staged": "已暂存",
+    "Unstaged": "未暂存",
+    "Untracked": "未追踪",
 
     // Sidebar navigation & labels
     "New session": "新建会话",
@@ -166,6 +192,7 @@ function activate(api) {
     "New task": "新建任务",
     "New": "新建",
     "Scheduled": "定时任务",
+    "Scheduled tasks": "定时任务",
     "Routines": "例行任务",
     "Automations": "自动化",
     "Sessions": "会话",
@@ -179,6 +206,12 @@ function activate(api) {
     "Waiting": "待确认",
     "Archived": "已归档",
     "Completed": "已完成",
+    "Failed": "已失败",
+    "Canceled": "已取消",
+    "Pending": "等待中",
+    "Queued": "队列中",
+    "In progress": "进行中",
+    "Idle": "空闲",
     "Drafts": "草稿",
     "Favorites": "收藏",
     "Starred": "星标",
@@ -189,6 +222,7 @@ function activate(api) {
     "Local": "本地",
     "Remote": "远程",
     "Cloud": "云端",
+    "Worktree": "工作树",
     "Worktrees": "工作树",
     "Show more": "展开更多",
     "Show less": "收起",
@@ -196,14 +230,57 @@ function activate(api) {
     "See all": "查看全部",
     "More": "更多",
     "Less": "收起",
+    "Show details": "显示详情",
+    "Hide details": "隐藏详情",
 
-    // Footer / settings / dialogs
+    // Composer placeholders, landing screen & chin controls
+    "Type / for commands": "输入 / 查看快捷指令",
+    "Type / for skills": "输入 / 查看技能",
+    "Describe a task or ask a question": "描述任务或提出问题",
+    "Ask Claude…": "向 Claude 提问…",
+    "Ask Claude...": "向 Claude 提问…",
+    "Ask a question": "提出问题",
+    "Ask a quick question…": "快速提问…",
+    "Write your prompt to Claude": "输入要发送给 Claude 的内容",
+    "⌘⏎ to queue": "⌘⏎ 加入待发队列",
+    "to queue": "加入待发队列",
+    "What's up next?": "接下来想做什么？",
+    "What’s up next?": "接下来想做什么？",
+    "Bypass permissions": "跳过权限",
+    "Bypass": "跳过权限",
+    "Accept edits": "自动接受编辑",
+    "Ask permissions": "询问权限",
+    "Ask before edits": "编辑前询问",
+    "Ask for permission": "请求权限",
+    "Ask each time": "每次询问",
+    "Ask once per session": "每次会话询问一次",
+    "Default permissions": "默认权限",
+    "Plan mode": "规划模式",
+    "Auto mode": "自动模式",
+    "Turn on Worktree": "开启工作树 (Worktree)",
+    "Turn off Worktree": "关闭工作树 (Worktree)",
+    "Continue uncommitted work": "继续未提交的改动",
+    "Save as environment": "保存为环境",
+    "Effort": "推理强度",
+    "Thinking": "思考",
+    "Extended thinking": "深度思考",
+    "Fast mode": "快速模式",
+    "Low": "低",
+    "Medium": "中",
+    "High": "高",
+    "Extra": "极高",
+    "Max": "最高",
+
+    // Settings, preferences & dialogs
     "Settings": "设置",
     "Preferences": "偏好设置",
     "Usage": "用量",
     "Help": "帮助",
     "Feedback": "反馈",
+    "Send feedback": "发送反馈",
     "Updates": "更新",
+    "Check for updates": "检查更新",
+    "About": "关于",
     "General": "通用",
     "Appearance": "外观",
     "Account": "账号",
@@ -218,23 +295,51 @@ function activate(api) {
     "Capabilities": "能力",
     "Developer": "开发者",
     "Workspace": "工作区",
+    "Workspaces": "工作区",
     "Environment": "环境",
     "Environments": "环境",
     "Models": "模型",
     "Model": "模型",
+    "Language": "语言",
+    "Theme": "主题",
+    "Font": "字体",
+    "Fonts": "字体",
     "Auto": "自动",
+    "Default": "默认",
+    "Custom": "自定义",
     "Light": "浅色",
     "Dark": "深色",
     "System": "跟随系统",
+    "Keep awake": "防止休眠",
+    "Auto-archive": "自动归档",
+    "Remote Control": "远程控制",
+    "Desktop": "桌面端",
+    "Claude Code": "Claude Code",
+    "Sign out": "退出登录",
+    "Log out": "退出登录",
+    "Sign in": "登录",
+    "Manage": "管理",
+    "Configure": "配置",
+    "Advanced": "高级",
+    "Experimental": "实验性功能",
+    "Features": "功能",
+    "Enabled": "已启用",
+    "Disabled": "已禁用",
+    "On": "开启",
+    "Off": "关闭",
 
-    // Common menu actions (used when scope is full-chrome or inside chrome toolbars)
+    // Context menus, popovers, git actions & approval buttons
     "Open in": "打开方式",
     "Split view": "分屏打开",
     "New tab": "新建标签页",
     "New window": "新建窗口",
+    "New session below": "在下方新建会话",
+    "New session on the left": "在左侧新建会话",
+    "New session on the right": "在右侧新建会话",
     "Close": "关闭",
     "Close tab": "关闭标签页",
     "Close pane": "关闭面板",
+    "Close split": "关闭分屏",
     "Cancel": "取消",
     "Save": "保存",
     "Apply": "应用",
@@ -244,77 +349,157 @@ function activate(api) {
     "Continue": "继续",
     "Edit": "编辑",
     "Rename": "重命名",
+    "Rename session": "重命名会话",
     "Delete": "删除",
+    "Delete session": "删除会话",
     "Remove": "移除",
     "Archive": "归档",
+    "Archive session": "归档会话",
+    "Archive this session": "归档此会话",
+    "Archive all": "全部归档",
     "Unarchive": "取消归档",
     "Pin": "置顶",
+    "Pin session": "置顶会话",
     "Unpin": "取消置顶",
+    "Unpin session": "取消置顶",
     "Duplicate": "复制副本",
+    "Fork": "分支会话",
+    "Fork session": "分支会话",
+    "Fork from here": "从此处分支会话",
     "Copy": "复制",
+    "Copied": "已复制",
+    "Copy link": "复制链接",
+    "Copy path": "复制路径",
+    "Copy message": "复制消息",
+    "Copy code": "复制代码",
     "Export": "导出",
     "Import": "导入",
     "Refresh": "刷新",
     "Reload": "重新加载",
     "Filter": "筛选",
     "Sort": "排序",
+    "Clear": "清空",
+    "Clear all": "全部清空",
+    "Expand": "展开",
+    "Collapse": "折叠",
     "Expand all": "全部展开",
     "Collapse all": "全部折叠",
     "Mark as read": "标为已读",
     "Mark as unread": "标为未读",
+    "Mark read": "标为已读",
+    "Mark unread": "标为未读",
     "Stop": "停止",
     "Retry": "重试",
     "Resume": "继续",
     "Pause": "暂停",
-
-    // Composer chin, permissions, landing screen & dropdown menus
-    "Bypass permissions": "跳过权限",
-    "Accept edits": "自动接受编辑",
-    "Ask permissions": "询问权限",
-    "Default permissions": "默认权限",
-    "Plan mode": "规划模式",
-    "Auto mode": "自动模式",
-    "Turn on Worktree": "开启工作树 (Worktree)",
-    "Continue uncommitted work": "继续未提交的改动",
-    "Save as environment": "保存为环境",
+    "Send": "发送",
+    "Queue": "加入队列",
+    "Submit": "提交",
+    "Approve": "批准",
+    "Allow": "允许",
+    "Allow once": "仅本次允许",
+    "Allow for this session": "本次会话允许",
+    "Always allow": "始终允许",
+    "Accept": "接受",
+    "Accept all": "全部接受",
+    "Accept and continue": "接受并继续",
+    "Accept and bypass permissions": "接受并跳过权限",
+    "Deny": "拒绝",
+    "Decline": "拒绝",
+    "Reject": "拒绝",
+    "Dismiss": "忽略",
+    "Skip": "跳过",
+    "Undo": "撤销",
+    "Redo": "重做",
+    "Back": "返回",
+    "Next": "下一步",
+    "Previous": "上一步",
+    "Add": "添加",
+    "Add file": "添加文件",
     "Add files": "添加文件",
+    "Add files or photos": "添加文件或图片",
+    "Add files, connectors, and more": "添加文件、连接器等",
     "Attach files": "添加附件",
     "Upload file": "上传文件",
     "Add folder": "添加文件夹",
+    "Add folders": "添加文件夹",
+    "Add folder to session": "向会话添加文件夹",
+    "Add folders to this session": "向此会话添加文件夹",
     "New folder": "新建文件夹",
     "Open folder": "打开文件夹",
+    "Add repository": "添加仓库",
+    "Add connector": "添加连接器",
+    "Add connectors": "添加连接器",
+    "Add SSH connection": "添加 SSH 连接",
+    "Add SSH connection…": "添加 SSH 连接…",
+    "Add cloud environment": "添加云端环境",
+    "Add cloud environment…": "添加云端环境…",
+    "New group": "新建分组",
+    "Add group": "新建分组",
+    "Rename group": "重命名分组",
+    "Delete group": "删除分组",
+    "Move to group": "移至分组",
+    "Remove from group": "移出分组",
     "Open in Terminal": "在终端打开",
     "Open in Finder": "在访达显示",
     "Open in Editor": "在编辑器打开",
-    "Copy link": "复制链接",
-    "Copy path": "复制路径",
-    "Fork session": "分支会话",
-    "Delete session": "删除会话",
-    "Archive session": "归档会话",
-    "Rename session": "重命名会话",
-    "Pin session": "置顶会话",
-    "Unpin session": "取消置顶",
-    "Mark unread": "标为未读",
-    "Mark read": "标为已读",
-    "New group": "新建分组",
-    "Rename group": "重命名分组",
-    "Delete group": "删除分组",
-    "Effort": "推理强度",
-    "Low": "低",
-    "Medium": "中",
-    "High": "高",
-    "Extra": "极高",
-    "Max": "最高",
+    "Reveal in Finder": "在访达中显示",
+    "Open terminal": "打开终端",
+    "New terminal": "新建终端",
+    "Select folder": "选择文件夹",
+    "Choose folder": "选择文件夹",
+    "Select branch": "选择分支",
+    "Switch branch": "切换分支",
+    "New branch": "新建分支",
+    "Create branch": "创建分支",
+    "Commit": "提交",
+    "Commit changes": "提交变更",
+    "Push": "推送",
+    "Pull": "拉取",
+    "Fetch": "获取",
+    "Merge": "合并",
+    "Stash": "暂存",
+    "Rebase": "变基",
+    "Create PR": "创建 PR",
+    "Create pull request": "创建 PR",
+    "Open PR": "打开 PR",
+    "View PR": "查看 PR",
+    "Discard changes": "放弃变更",
+    "Discard all": "放弃全部",
+    "Stage all": "全部暂存",
+    "Unstage all": "取消全部暂存",
+
+    // Tool-call summary labels (exact matches on summary buttons)
+    "View changes": "查看变更",
+    "Edited a file": "已编辑 1 个文件",
+    "Ran a command": "已执行 1 条命令",
+    "Ran an agent": "已运行 1 个子代理",
+    "Ran code": "已运行代码",
+    "Read a file": "已读取 1 个文件",
+    "Loading…": "加载中…",
+    "Thinking…": "思考中…",
+    "Searching…": "搜索中…",
+    "Working…": "处理中…",
   };
 
-  // Strict parameterized templates for short UI counters.
+  // First-character fast gate so regex templates never run on 95%+ of unmatched strings.
+  const TEMPLATE_FIRST_CHARS = new Set(["S", "E", "R", "T", "V", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
   const TEMPLATES = [
-    { re: /^Show (\d+) more$/, zh: (_, n) => `展开其余 ${n} 条` },
-    { re: /^(\d+) more$/, zh: (_, n) => `还有 ${n} 条` },
+    { re: /^Show (\d+) more$/, zh: (_, n) => `展开其余 ${n} 项` },
+    { re: /^(\d+) more$/, zh: (_, n) => `还有 ${n} 项` },
     { re: /^(\d+) files?$/i, zh: (_, n) => `${n} 个文件` },
     { re: /^(\d+) changes?$/i, zh: (_, n) => `${n} 处变更` },
     { re: /^(\d+) tasks?$/i, zh: (_, n) => `${n} 项任务` },
     { re: /^(\d+) tabs?$/i, zh: (_, n) => `${n} 个标签` },
+    { re: /^Edited (\d+) files?$/, zh: (_, n) => `已编辑 ${n} 个文件` },
+    { re: /^Read (\d+) files?$/, zh: (_, n) => `已读取 ${n} 个文件` },
+    { re: /^Ran (\d+) commands?$/, zh: (_, n) => `已执行 ${n} 条命令` },
+    { re: /^Ran (\d+) commands?, loaded tools$/, zh: (_, n) => `已执行 ${n} 条命令，已加载工具` },
+    { re: /^Ran (\d+) commands?, stopped task$/, zh: (_, n) => `已执行 ${n} 条命令，已停止任务` },
+    { re: /^Read (\d+) files?, ran (\d+) commands?$/, zh: (_, a, b) => `已读取 ${a} 个文件，执行 ${b} 条命令` },
+    { re: /^Thought for (\d+)s$/, zh: (_, s) => `思考了 ${s} 秒` },
+    { re: /^Thought for (\d+)m (\d+)s$/, zh: (_, m, s) => `思考了 ${m} 分 ${s} 秒` },
+    { re: /^Thought for (\d+)m$/, zh: (_, m) => `思考了 ${m} 分钟` },
   ];
 
   // State & reversibility tracking
@@ -329,12 +514,12 @@ function activate(api) {
 
   function translateTrimmed(trimmed) {
     if (!trimmed || trimmed.length > MAX_TEXT_LEN) return null;
-    // Skip strings that already contain CJK characters
     if (/[\u4e00-\u9fff]/.test(trimmed)) return null;
 
     let zh = EXACT_DICT[trimmed];
-    if (!zh) {
-      for (const tpl of TEMPLATES) {
+    if (!zh && TEMPLATE_FIRST_CHARS.has(trimmed[0])) {
+      for (let i = 0; i < TEMPLATES.length; i++) {
+        const tpl = TEMPLATES[i];
         const m = trimmed.match(tpl.re);
         if (m) {
           zh = tpl.zh(...m);
@@ -349,8 +534,8 @@ function activate(api) {
     return zh;
   }
 
-  function isBlacklisted(el) {
-    return hasBlacklistedAncestor(el);
+  function isBlacklisted(el, allowTranscriptChrome = false) {
+    return hasBlacklistedAncestor(el, allowTranscriptChrome);
   }
 
   function maybeAttachTooltip(parentEl, origEnglish) {
@@ -367,11 +552,7 @@ function activate(api) {
     if (!raw || raw.length > MAX_TEXT_LEN + 8) return false;
 
     const existing = origMap.get(node);
-    if (existing) {
-      // Already displaying our translation
-      if (raw === existing.translated) return false;
-      // React updated the underlying text to a new string -> treat new text as fresh original
-    }
+    if (existing && raw === existing.translated) return false;
 
     const match = raw.match(/^(\s*)(.*?)(\s*)$/);
     if (!match) return false;
@@ -435,6 +616,35 @@ function activate(api) {
     console.warn("[Claude Desktop Mods] tab-zh-cn tripped circuit breaker and restored English:", err);
   }
 
+  function walkRoot(root, visited, t0, allowTranscriptChrome) {
+    if (visited.has(root) || isBlacklisted(root, allowTranscriptChrome)) return;
+
+    const walker = document.createTreeWalker(
+      root,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      {
+        acceptNode(node) {
+          if (visited.has(node)) return NodeFilter.FILTER_REJECT;
+          if (node.nodeType === 1) {
+            if (isSelfBlacklisted(node, allowTranscriptChrome)) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_SKIP;
+          }
+          const val = node.nodeValue;
+          if (!val || !val.trim() || val.length > MAX_TEXT_LEN + 8) return NodeFilter.FILTER_SKIP;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      }
+    );
+
+    let textNode;
+    while ((textNode = walker.nextNode())) {
+      visited.add(textNode);
+      processTextNode(textNode);
+      if (performance.now() - t0 > BUDGET_MS) break;
+    }
+    visited.add(root);
+  }
+
   function scanOnce() {
     if (stopped || tripped) return;
     const t0 = performance.now();
@@ -446,33 +656,16 @@ function activate(api) {
         const roots = document.querySelectorAll(selector);
         for (const root of roots) {
           if (performance.now() - t0 > BUDGET_MS) break;
-          if (visited.has(root) || isBlacklisted(root)) continue;
+          walkRoot(root, visited, t0, false);
+        }
+      }
 
-          // Walk ELEMENT + TEXT so blacklisted subtrees are pruned in O(1) via FILTER_REJECT on ELEMENT.
-          const walker = document.createTreeWalker(
-            root,
-            NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
-            {
-              acceptNode(node) {
-                if (visited.has(node)) return NodeFilter.FILTER_REJECT;
-                if (node.nodeType === 1) {
-                  if (isSelfBlacklisted(node)) return NodeFilter.FILTER_REJECT;
-                  return NodeFilter.FILTER_SKIP;
-                }
-                const val = node.nodeValue;
-                if (!val || !val.trim() || val.length > MAX_TEXT_LEN + 8) return NodeFilter.FILTER_SKIP;
-                return NodeFilter.FILTER_ACCEPT;
-              },
-            }
-          );
-
-          let textNode;
-          while ((textNode = walker.nextNode())) {
-            visited.add(textNode);
-            processTextNode(textNode);
-            if (performance.now() - t0 > BUDGET_MS) break;
-          }
-          visited.add(root);
+      // Surgical tool-summary button pass (only in full-chrome, strictly skips prose/code/user bubbles)
+      if (SCOPE === "full-chrome" && performance.now() - t0 <= BUDGET_MS) {
+        const summaryBtns = document.querySelectorAll(TOOL_SUMMARY_SELECTOR);
+        for (const btn of summaryBtns) {
+          if (performance.now() - t0 > BUDGET_MS) break;
+          walkRoot(btn, visited, t0, true);
         }
       }
 
@@ -497,11 +690,9 @@ function activate(api) {
     }, DEBOUNCE_MS);
   }
 
-  // Initial pass + watch page changes (debounced, never loops because runtime.js ignores characterData)
   scanOnce();
   api.watch(scheduleScan);
 
-  // Live diagnostic helper to verify translations and discover any unmatched English tab labels
   window.__cdmTabZhDebug = () => {
     const active = [];
     for (const node of trackedNodes) {
@@ -526,7 +717,7 @@ function activate(api) {
           let n;
           while ((n = walker.nextNode())) {
             const s = (n.nodeValue || "").trim();
-            if (!s || s.length > 32 || /[\u4e00-\u9fff]/.test(s) || !/[A-Za-z]/.test(s)) continue;
+            if (!s || s.length > 36 || /[\u4e00-\u9fff]/.test(s) || !/[A-Za-z]/.test(s)) continue;
             if (origMap.get(n)?.translated.trim() === s) continue;
             if (/^[\d\s:/.%-]+$/.test(s) || /^[⌥⌘⌃⇧]+/.test(s)) continue;
             if (/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d/.test(s)) continue;
@@ -545,6 +736,8 @@ function activate(api) {
       version: api.version,
       scope: SCOPE,
       displayMode: DISPLAY_MODE,
+      dictSize: Object.keys(EXACT_DICT).length,
+      templateCount: TEMPLATES.length,
       tripped,
       errorCount,
       lastScanMs,

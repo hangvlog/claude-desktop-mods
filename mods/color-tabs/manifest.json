@@ -1,7 +1,7 @@
 {
   "id": "color-tabs",
-  "name": "Color Tabs",
-  "version": "1.6.1",
+  "name": "彩色工作区 (Color Tabs)",
+  "version": "1.6.2",
   "description": "将侧边栏项目、分组、Recents（默认浅绿）与定时任务显示为彩色工作区块。空闲时隐藏标题右侧圆点，悬停显示「配色」按钮；工作区有运行中/已完成等任务时与顶部状态栏同色联动显示闪烁运行点与已完成标记。",
   "author": "thomasdqr",
   "icon": { "symbol": "swatchpalette.fill", "color": "#F0609E" },
@@ -56,33 +56,33 @@
     {
       "key": "runningAnimation",
       "type": "choice",
-      "label": "While a session runs",
-      "description": "How a block shows that one of its sessions is running.",
+      "label": "会话运行中动效",
+      "description": "当项目工作区内有会话正在运行时，工作区卡片的动态提示样式。",
       "options": [
-        { "value": "orbit", "label": "Moving light" },
-        { "value": "pulse", "label": "Pulsing border" },
-        { "value": "shimmer", "label": "Shimmer" },
-        { "value": "breathe", "label": "Breathing color" },
-        { "value": "bar", "label": "Loading bar" },
-        { "value": "spinner", "label": "Spinner on the icon" },
-        { "value": "sparks", "label": "Sparks" },
-        { "value": "dot", "label": "Dot on the icon" },
-        { "value": "none", "label": "None" }
+        { "value": "orbit", "label": "流光环绕" },
+        { "value": "pulse", "label": "脉冲边框" },
+        { "value": "shimmer", "label": "光带扫过" },
+        { "value": "breathe", "label": "呼吸底色" },
+        { "value": "bar", "label": "底部进度光条" },
+        { "value": "spinner", "label": "图标旋转" },
+        { "value": "sparks", "label": "星火微粒" },
+        { "value": "dot", "label": "图标闪烁点" },
+        { "value": "none", "label": "无动效" }
       ],
       "default": "orbit"
     },
     {
       "key": "routinesBlock",
       "type": "toggle",
-      "label": "Routines as a block",
-      "description": "Gives scheduled routines their own colored block, like a project.",
+      "label": "定时任务独立工作区块",
+      "description": "将定时任务（Routines）像项目一样渲染为独立的彩色工作区卡片。",
       "default": true
     },
     {
       "key": "visibleRows",
       "type": "number",
-      "label": "Sessions per block",
-      "description": "The rest stays behind \"Show more\".",
+      "label": "每个工作区默认显示会话数",
+      "description": "超出数量的会话将折叠在「展开更多」后方。",
       "min": 1,
       "max": 20,
       "default": 5
@@ -90,7 +90,7 @@
     {
       "key": "projects",
       "type": "hidden",
-      "description": "Starting color and Lucide icon per project name. The icon picker in Claude edits these.",
+      "description": "各项目的自定义配色与 Lucide 图标（由 Claude 侧边栏内的图标/配色选择器写入）。",
       "default": {}
     }
   ],

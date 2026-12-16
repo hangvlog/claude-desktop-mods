@@ -1,8 +1,8 @@
 {
   "id": "smart-search",
   "name": "增强搜索 (Smart Search)",
-  "version": "1.2.5",
-  "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (1d / 2d / 3d / 7d / 30d / All) with incremental cross-window caching, clean user-message-only search, full Scheduled Tasks (定时任务) transcript & report search, reverse-chronological Message History timeline with project filters & copy, and one-click jump & highlight.",
+  "version": "1.2.6",
+  "description": "为 Claude Code 提供增强搜索与跨会话消息历史时间线：支持原生后端时间窗过滤（1 天 / 2 天 / 3 天 / 7 天 / 30 天 / 全部）与跨窗增量缓存、仅搜用户消息去噪、定时任务对话与报告全检索、按项目筛选与复制的消息时间线，以及一键跳转高亮。",
   "author": "hangvlog",
   "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },
   "main": "main.js",
@@ -11,19 +11,19 @@
     {
       "key": "defaultView",
       "type": "choice",
-      "label": "Default panel view",
-      "description": "Which tab opens by default when pressing ⌘K or the Smart Search shortcut.",
+      "label": "默认打开视图",
+      "description": "按下 ⌘K 或增强搜索快捷键时默认展示的标签页。",
       "options": [
-        { "value": "search", "label": "增强搜索 (Search)" },
-        { "value": "timeline", "label": "消息历史时间线 (Message History)" }
+        { "value": "search", "label": "增强搜索" },
+        { "value": "timeline", "label": "消息历史时间线" }
       ],
       "default": "search"
     },
     {
       "key": "defaultScope",
       "type": "choice",
-      "label": "Default search scope",
-      "description": "Which messages are searched by default when opening Smart Search.",
+      "label": "默认搜索范围",
+      "description": "打开增强搜索时默认检索的消息范围。",
       "options": [
         { "value": "user-only", "label": "仅用户消息（过滤 AI 回复与工具噪音）" },
         { "value": "all", "label": "全部消息（用户 + AI 回复）" },
@@ -34,30 +34,30 @@
     {
       "key": "defaultTimeRange",
       "type": "choice",
-      "label": "Default time window",
-      "description": "Pushes sinceMs directly to Claude's search backend to skip older session files.",
+      "label": "默认时间窗口",
+      "description": "直接向 Claude 搜索后端透传 sinceMs，跳过过早会话文件以提速。",
       "options": [
         { "value": "1d", "label": "近 1 天 (24h)" },
         { "value": "2d", "label": "近 2 天 (48h)" },
-        { "value": "3d", "label": "近 3 天 (Last 3 days)" },
-        { "value": "7d", "label": "近 7 天 (Last 7 days)" },
-        { "value": "30d", "label": "近 30 天 (Last 30 days)" },
-        { "value": "all", "label": "全部历史 (All)" }
+        { "value": "3d", "label": "近 3 天" },
+        { "value": "7d", "label": "近 7 天" },
+        { "value": "30d", "label": "近 30 天" },
+        { "value": "all", "label": "全部历史" }
       ],
       "default": "3d"
     },
     {
       "key": "rememberFilters",
       "type": "toggle",
-      "label": "Remember last used filters",
-      "description": "Persist the scope, time window and archive toggle changed inside the modal across opens.",
+      "label": "记住上次筛选条件",
+      "description": "在弹窗中修改的搜索范围、时间窗口与归档开关将在下次打开时自动沿用。",
       "default": true
     },
     {
       "key": "defaultScheduledMode",
       "type": "choice",
-      "label": "Scheduled task sessions",
-      "description": "Whether to include Claude scheduled-task (定时任务) run sessions in search and message history.",
+      "label": "定时任务会话筛选",
+      "description": "搜索和消息历史时间线中是否包含 Claude 定时任务产生的会话。",
       "options": [
         { "value": "include", "label": "含定时任务（普通对话 + 定时任务）" },
         { "value": "exclude", "label": "不含定时任务（仅普通对话）" },
@@ -68,57 +68,57 @@
     {
       "key": "includeArchived",
       "type": "toggle",
-      "label": "Include archived sessions by default",
-      "description": "Also search archived Claude Code sessions when enabled.",
+      "label": "默认包含已归档会话",
+      "description": "开启后将同时检索已归档的 Claude Code 会话。",
       "default": false
     },
     {
       "key": "toggleShortcut",
       "type": "shortcut",
-      "label": "Open Smart Search shortcut",
-      "description": "Dedicated shortcut to open or close Smart Search.",
+      "label": "打开增强搜索快捷键",
+      "description": "用于打开或关闭增强搜索弹窗的专属快捷键。",
       "default": "Alt+KeyK"
     },
     {
       "key": "timelineShortcut",
       "type": "shortcut",
-      "label": "Open Message History shortcut",
-      "description": "Direct shortcut to open the cross-session My Message History timeline.",
+      "label": "打开消息历史时间线快捷键",
+      "description": "直达跨会话「我的消息历史」时间线的快捷键。",
       "default": "Alt+KeyH"
     },
     {
       "key": "overrideCmdK",
       "type": "toggle",
-      "label": "Take over native ⌘K shortcut",
-      "description": "Open Smart Search when pressing ⌘K (and ⇧⌘K when native search is hidden).",
+      "label": "接管原生 ⌘K 快捷键",
+      "description": "按下 ⌘K（隐藏原生搜索时含 ⇧⌘K）直接打开增强搜索。",
       "default": true
     },
     {
       "key": "hideNativeSearch",
       "type": "toggle",
-      "label": "Hide & disable native default search",
-      "description": "Hides Claude's built-in sidebar Search button(s) and the native ⌘K button, and disables ⇧⌘K / '>' passthrough to the default search.",
+      "label": "隐藏并禁用原生默认搜索",
+      "description": "隐藏左侧栏内置搜索按钮与原生 ⌘K 入口，并禁用 ⇧⌘K / '>' 透传原生搜索。",
       "default": true
     },
     {
       "key": "showSidebarEntry",
       "type": "toggle",
-      "label": "Show sidebar entry button",
-      "description": "Adds a compact Smart Search button at the top of the sidebar.",
+      "label": "显示侧边栏快捷入口",
+      "description": "在左侧栏顶部添加一个紧凑的增强搜索按钮。",
       "default": true
     },
     {
       "key": "jumpToMatchedMessage",
       "type": "toggle",
-      "label": "Jump & highlight matched user message",
-      "description": "Automatically scrolls to and highlights the exact matched user prompt after opening a session.",
+      "label": "自动定位并高亮命中消息",
+      "description": "点击结果打开会话后，自动滚动到命中的那条用户提问并闪烁高亮。",
       "default": true
     },
     {
       "key": "maxResults",
       "type": "number",
-      "label": "Max results shown",
-      "description": "Maximum number of matched sessions displayed in the list.",
+      "label": "最大显示结果数",
+      "description": "搜索结果列表中最多展示的匹配会话条数。",
       "min": 10,
       "max": 100,
       "default": 40

@@ -1,8 +1,8 @@
 {
   "id": "session-project-tag",
   "name": "会话项目标签 (Session Project Tag)",
-  "version": "1.1.0",
-  "description": "Displays a colored project tag and quick-locate button in the top header bar so you always know which project you are in and can jump the left sidebar straight to the current conversation with a 2s highlight flash.",
+  "version": "1.1.1",
+  "description": "在顶部标题栏展示当前会话所属的彩色项目标签与一键定位按钮，随时清晰辨识所在项目，并可一键将左侧边栏滚动至当前对话并闪烁高亮 2 秒。",
   "author": "hangvlog",
   "icon": { "symbol": "tag.fill", "color": "#38BDF8" },
   "main": "main.js",
@@ -11,8 +11,8 @@
     {
       "key": "projectSource",
       "type": "choice",
-      "label": "Project name source",
-      "description": "Prefer the project/group name you set in the sidebar, or prefer the underlying Git repository / folder name.",
+      "label": "项目名称来源",
+      "description": "优先显示侧边栏中的项目 / 分组名，或优先显示底层 Git 仓库 / 文件夹名称。",
       "options": [
         { "value": "sidebar", "label": "左侧栏项目名优先（默认）" },
         { "value": "repo", "label": "底层代码目录 / 仓库名优先" }
@@ -22,43 +22,43 @@
     {
       "key": "tagStyle",
       "type": "choice",
-      "label": "Tag style",
-      "description": "Visual appearance of the project tag before the session title.",
+      "label": "标签视觉样式",
+      "description": "会话标题前项目标签的外观样式。",
       "options": [
-        { "value": "pill", "label": "柔和胶囊 (Soft pill，默认)" },
-        { "value": "solid", "label": "高亮实心 (Solid badge)" },
-        { "value": "outline", "label": "简约描边 (Minimal outline)" }
+        { "value": "pill", "label": "柔和胶囊（默认）" },
+        { "value": "solid", "label": "高亮实心徽章" },
+        { "value": "outline", "label": "简约描边" }
       ],
       "default": "pill"
     },
     {
       "key": "colorMode",
       "type": "choice",
-      "label": "Tag color mode",
-      "description": "Match your Color Tabs project color automatically, or use a minimal neutral pill.",
+      "label": "标签配色模式",
+      "description": "自动同步彩色工作区的项目颜色，或使用极简中性灰外观。",
       "options": [
-        { "value": "project", "label": "跟随项目配色 (Color Tabs / 自动色)" },
-        { "value": "neutral", "label": "极简中性灰 (Neutral chrome)" }
+        { "value": "project", "label": "跟随项目配色（自动同步）" },
+        { "value": "neutral", "label": "极简中性灰" }
       ],
       "default": "project"
     },
     {
       "key": "leadingIcon",
       "type": "choice",
-      "label": "Leading indicator",
-      "description": "Small dot or folder icon displayed before the project name.",
+      "label": "前置标识图标",
+      "description": "显示在项目名称前的小圆点或文件夹图标。",
       "options": [
-        { "value": "dot", "label": "彩色圆点 (Color dot，紧凑)" },
-        { "value": "folder", "label": "文件夹图标 (Folder icon)" },
-        { "value": "none", "label": "仅文字 (Text only)" }
+        { "value": "dot", "label": "彩色圆点（紧凑）" },
+        { "value": "folder", "label": "文件夹图标" },
+        { "value": "none", "label": "仅文字" }
       ],
       "default": "dot"
     },
     {
       "key": "maxWidth",
       "type": "number",
-      "label": "Max tag width (px)",
-      "description": "Maximum width of the project tag before truncating long project names.",
+      "label": "标签最大宽度 (px)",
+      "description": "长项目名截断省略前的最大宽度。",
       "min": 80,
       "max": 260,
       "default": 160
@@ -66,8 +66,8 @@
     {
       "key": "clickAction",
       "type": "choice",
-      "label": "Click action",
-      "description": "What happens when you click the project tag in the header.",
+      "label": "点击标签动作",
+      "description": "点击顶部标题栏项目标签时执行的操作。",
       "options": [
         { "value": "reveal", "label": "定位左侧栏项目（⌥+点击复制路径）" },
         { "value": "copy-path", "label": "复制项目目录路径" },
@@ -78,22 +78,22 @@
     {
       "key": "showLocateButton",
       "type": "toggle",
-      "label": "Show quick-locate button",
-      "description": "Adds a compact locate button in the top header bar to scroll the left sidebar straight to the current conversation with a 2-second slow highlight flash.",
+      "label": "显示快速定位按钮",
+      "description": "在顶部标题栏添加紧凑定位按钮，点击即可把左侧栏直接滚至当前对话并高亮闪烁 2 秒。",
       "default": true
     },
     {
       "key": "showBranch",
       "type": "toggle",
-      "label": "Show Git branch",
-      "description": "Appends the current Git branch name beside the project name when available.",
+      "label": "显示 Git 分支名",
+      "description": "可用时在项目名称旁追加显示当前 Git 分支名。",
       "default": false
     },
     {
       "key": "showScratchTag",
       "type": "toggle",
-      "label": "Show tag for scratch workspaces",
-      "description": "Displays a muted \"临时\" tag when viewing a temporary scratch workspace without a project folder.",
+      "label": "临时工作区显示标识",
+      "description": "浏览无绑定文件夹的临时会话时显示淡雅的「临时」标签。",
       "default": true
     }
   ],
