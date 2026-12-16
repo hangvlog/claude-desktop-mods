@@ -145,12 +145,8 @@ function activate(api) {
     ".epitaxy-approval-card",
   ];
   // Surgical narrow selectors for collapsed tool-call summaries (never scans prose/code!)
-  const TOOL_SUMMARY_SELECTOR = [
-    '[data-cds="TurnStatus"] > [data-cds-row]',
-    '[data-cds="TurnStatusStep"] > [data-cds-row]',
-    '[data-cds="TurnStatus"] [data-cds-row]',
-    '[data-cds="TurnStatus"] button',
-  ].join(", ");
+  const TOOL_SUMMARY_SELECTOR = '[data-cds="TurnStatus"] [data-cds-row], [data-cds="TurnStatus"] button';
+  const PROSE_SKIP_SELECTOR = '[data-cds="Prose"], [data-cds="UserMessage"], pre, code, textarea, input, select, svg, [contenteditable], .xterm, .monaco-editor, .cm-editor, .ProseMirror';
 
   const SCOPE_ROOT_GROUPS = {
     "tabs-only": [TAB_SELECTORS.join(", ")],
@@ -159,6 +155,7 @@ function activate(api) {
   };
 
   const ROOT_GROUPS = SCOPE_ROOT_GROUPS[SCOPE] || SCOPE_ROOT_GROUPS["full-chrome"];
+  const ALL_CHROME_SELECTOR = ROOT_GROUPS.join(", ");
 
   // High-frequency exact-match UI chrome dictionary (O(1) lookup, keyed by trimmed English text).
   const EXACT_DICT = {
@@ -536,13 +533,26 @@ function activate(api) {
 
   // State & reversibility tracking
   const origMap = new WeakMap(); // Text -> { orig, translated }
+  const checkedClean = new WeakMap(); // Text -> last raw string verified as non-translatable
   const trackedNodes = new Set(); // Text nodes we modified
   const tooltipEls = new Set(); // Elements where we added a title tooltip
+  const dirtyChromeRoots = new Set();
+  const dirtySummaryRoots = new Set();
+  const dirtyTextNodes = new Set();
   let errorCount = 0;
   let tripped = false;
   let lastScanMs = 0;
+  let lastFlushMs = 0;
+  let totalFlushMs = 0;
+  let fullScans = 0;
+  let incrementalFlushes = 0;
+  let skippedProseMutations = 0;
   let debounceTimer = null;
+  let flushTimer = null;
+  let localObserver = null;
   let stopped = false;
+
+  const FLUSH_DELAY_MS = 32;
 
   function translateTrimmed(trimmed) {
     if (!trimmed || trimmed.length > MAX_TEXT_LEN) return null;
@@ -585,20 +595,30 @@ function activate(api) {
 
     const existing = origMap.get(node);
     if (existing && raw === existing.translated) return false;
+    if (checkedClean.get(node) === raw) return false;
 
-    const match = raw.match(/^(\s*)(.*?)(\s*)$/);
-    if (!match) return false;
-    const [, lead, trimmed, tail] = match;
-    if (!trimmed) return false;
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      checkedClean.set(node, raw);
+      return false;
+    }
 
     const translatedCore = translateTrimmed(trimmed);
-    if (!translatedCore) return false;
+    if (!translatedCore) {
+      checkedClean.set(node, raw);
+      return false;
+    }
 
-    const nextVal = `${lead}${translatedCore}${tail}`;
-    if (nextVal === raw) return false;
+    const idx = raw.indexOf(trimmed);
+    const nextVal = `${raw.slice(0, idx)}${translatedCore}${raw.slice(idx + trimmed.length)}`;
+    if (nextVal === raw) {
+      checkedClean.set(node, raw);
+      return false;
+    }
 
     // Only mutate leaf Text.nodeValue in place — zero DOM tree change!
     node.nodeValue = nextVal;
+    checkedClean.delete(node);
     origMap.set(node, { orig: raw, translated: nextVal });
     trackedNodes.add(node);
     maybeAttachTooltip(node.parentElement, trimmed);
@@ -644,6 +664,14 @@ function activate(api) {
     tripped = true;
     stopped = true;
     clearTimeout(debounceTimer);
+    clearTimeout(flushTimer);
+    debounceTimer = null;
+    flushTimer = null;
+    try { localObserver?.disconnect(); } catch {}
+    localObserver = null;
+    dirtyChromeRoots.clear();
+    dirtySummaryRoots.clear();
+    dirtyTextNodes.clear();
     restoreAll();
     console.warn("[Claude Desktop Mods] tab-zh-cn tripped circuit breaker and restored English:", err);
   }
@@ -692,7 +720,7 @@ function activate(api) {
         }
       }
 
-      // Surgical tool-summary button pass (only in full-chrome, strictly skips prose/code/user bubbles)
+      // Surgical tool-summary pass (only in full-chrome, strictly skips prose/code/user bubbles)
       if (SCOPE === "full-chrome" && performance.now() - t0 <= BUDGET_MS) {
         const summaryBtns = document.querySelectorAll(TOOL_SUMMARY_SELECTOR);
         for (const btn of summaryBtns) {
@@ -702,6 +730,7 @@ function activate(api) {
       }
 
       pruneDisconnected();
+      fullScans += 1;
       errorCount = 0;
     } catch (err) {
       errorCount += 1;
@@ -714,7 +743,7 @@ function activate(api) {
     }
   }
 
-  function scheduleScan() {
+  function scheduleFullScan() {
     if (stopped || tripped || debounceTimer !== null) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
@@ -722,8 +751,155 @@ function activate(api) {
     }, DEBOUNCE_MS);
   }
 
+  function flushDirty() {
+    flushTimer = null;
+    if (stopped || tripped) return;
+    if (dirtyChromeRoots.size === 0 && dirtySummaryRoots.size === 0 && dirtyTextNodes.size === 0) return;
+
+    const t0 = performance.now();
+    const visited = new Set();
+    const texts = [...dirtyTextNodes];
+    const chromeRoots = [...dirtyChromeRoots];
+    const summaryRoots = [...dirtySummaryRoots];
+    dirtyTextNodes.clear();
+    dirtyChromeRoots.clear();
+    dirtySummaryRoots.clear();
+
+    try {
+      for (let i = 0; i < texts.length; i++) {
+        if (performance.now() - t0 > BUDGET_MS) break;
+        const txt = texts[i];
+        if (!txt.isConnected || visited.has(txt)) continue;
+        visited.add(txt);
+        const parent = txt.parentElement;
+        if (!parent) continue;
+        const inChrome = Boolean(parent.closest(ALL_CHROME_SELECTOR));
+        if (inChrome && !isBlacklisted(parent, false)) {
+          processTextNode(txt);
+        } else if (SCOPE === "full-chrome" && parent.closest(TOOL_SUMMARY_SELECTOR) && !isBlacklisted(parent, true)) {
+          processTextNode(txt);
+        }
+      }
+
+      for (let i = 0; i < chromeRoots.length; i++) {
+        if (performance.now() - t0 > BUDGET_MS) break;
+        const root = chromeRoots[i];
+        if (!root.isConnected) continue;
+        walkRoot(root, visited, t0, false);
+      }
+
+      if (SCOPE === "full-chrome") {
+        for (let i = 0; i < summaryRoots.length; i++) {
+          if (performance.now() - t0 > BUDGET_MS) break;
+          const root = summaryRoots[i];
+          if (!root.isConnected) continue;
+          walkRoot(root, visited, t0, true);
+        }
+      }
+
+      pruneDisconnected();
+      incrementalFlushes += 1;
+      errorCount = 0;
+    } catch (err) {
+      errorCount += 1;
+      console.error(`[Claude Desktop Mods] tab-zh-cn flush error (${errorCount}/${MAX_ERRORS}):`, err);
+      if (errorCount >= MAX_ERRORS) {
+        tripCircuitBreaker(err);
+      }
+    } finally {
+      const elapsed = performance.now() - t0;
+      lastFlushMs = Math.round(elapsed * 100) / 100;
+      totalFlushMs = Math.round((totalFlushMs + elapsed) * 100) / 100;
+    }
+  }
+
+  function scheduleFlush() {
+    if (stopped || tripped || flushTimer !== null) return;
+    flushTimer = setTimeout(flushDirty, FLUSH_DELAY_MS);
+  }
+
+  function enqueueAddedElement(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (SKIP_TAGS.has(el.tagName)) return;
+    const cds = el.getAttribute("data-cds");
+    if (cds === "Prose" || cds === "UserMessage") {
+      skippedProseMutations += 1;
+      return;
+    }
+
+    if (el.matches(ALL_CHROME_SELECTOR) || el.closest(ALL_CHROME_SELECTOR)) {
+      if (!isBlacklisted(el, false)) dirtyChromeRoots.add(el);
+    } else if (el.childElementCount > 0) {
+      const matched = el.querySelectorAll(ALL_CHROME_SELECTOR);
+      for (let i = 0; i < matched.length; i++) dirtyChromeRoots.add(matched[i]);
+    }
+
+    if (SCOPE === "full-chrome") {
+      if (el.matches(TOOL_SUMMARY_SELECTOR) || el.closest(TOOL_SUMMARY_SELECTOR)) {
+        dirtySummaryRoots.add(el);
+      } else if (el.childElementCount > 0) {
+        const sMatched = el.querySelectorAll(TOOL_SUMMARY_SELECTOR);
+        for (let i = 0; i < sMatched.length; i++) dirtySummaryRoots.add(sMatched[i]);
+      }
+    }
+  }
+
+  function handleMutations(records) {
+    if (stopped || tripped || !records) return;
+    for (let i = 0; i < records.length; i++) {
+      const rec = records[i];
+      if (rec.type === "characterData") {
+        const txt = rec.target;
+        const val = txt.nodeValue;
+        if (!val || val.length > MAX_TEXT_LEN + 8) {
+          skippedProseMutations += 1;
+          continue;
+        }
+        const existing = origMap.get(txt);
+        if (existing && val === existing.translated) continue;
+        const parent = txt.parentElement;
+        if (!parent || parent.closest(PROSE_SKIP_SELECTOR)) {
+          skippedProseMutations += 1;
+          continue;
+        }
+        dirtyTextNodes.add(txt);
+      } else if (rec.type === "childList" && rec.addedNodes.length > 0) {
+        const targetEl = rec.target.nodeType === 1 ? rec.target : rec.target.parentElement;
+        if (!targetEl || targetEl.closest(PROSE_SKIP_SELECTOR)) {
+          skippedProseMutations += 1;
+          continue;
+        }
+        for (let j = 0; j < rec.addedNodes.length; j++) {
+          const added = rec.addedNodes[j];
+          if (added.nodeType === 3) {
+            const val = added.nodeValue;
+            if (val && val.length <= MAX_TEXT_LEN + 8) dirtyTextNodes.add(added);
+          } else if (added.nodeType === 1) {
+            enqueueAddedElement(added);
+          }
+        }
+      }
+    }
+    if (dirtyChromeRoots.size > 0 || dirtySummaryRoots.size > 0 || dirtyTextNodes.size > 0) {
+      scheduleFlush();
+    }
+  }
+
   scanOnce();
-  api.watch(scheduleScan);
+
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    localObserver = new MutationObserver(handleMutations);
+    localObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+
+  // Only fall back to a full scan on route/session switches; ignore transcript streaming frames.
+  api.watch((hint) => {
+    if (hint && hint.urlChanged) scheduleFullScan();
+  });
 
   window.__cdmTabZhDebug = () => {
     const active = [];
@@ -772,7 +948,12 @@ function activate(api) {
       templateCount: TEMPLATES.length,
       tripped,
       errorCount,
+      fullScans,
+      incrementalFlushes,
+      skippedProseMutations,
       lastScanMs,
+      lastFlushMs,
+      totalFlushMs,
       translatedCount: active.length,
       sampleTranslated: active.slice(0, 30),
       unmatchedChromeLabels: [...unmatched],
@@ -782,7 +963,14 @@ function activate(api) {
   api.onCleanup(() => {
     stopped = true;
     clearTimeout(debounceTimer);
+    clearTimeout(flushTimer);
     debounceTimer = null;
+    flushTimer = null;
+    try { localObserver?.disconnect(); } catch {}
+    localObserver = null;
+    dirtyChromeRoots.clear();
+    dirtySummaryRoots.clear();
+    dirtyTextNodes.clear();
     restoreAll();
     delete window.__cdmTabZhDebug;
   });
