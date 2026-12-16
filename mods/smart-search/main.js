@@ -1475,6 +1475,7 @@ function activate(api) {
   const WORKER_CACHE_MAX = 48;
   const QUERY_EVAL_CACHE_MAX = 48;
   const DELTA_DIRECT_SCAN_MAX = 24;
+  const SINGLE_CHAR_SCAN_CAP = 200;
   const promptCache = new Map(); // sid -> { lastActivityAt, humanPrompts, scheduledPrompts, assistantMsgs, detectedTaskName }
   const workerSearchCache = new Map(); // `${lowerQuery}\0${includeArchived?1:0}` -> { hitsBySid: Map, coveredBySid: Map, updatedAt }
   const queryEvalCache = new Map(); // `${lowerQuery}\0${scope}\0${includeSched?1:0}` -> { bySid: Map, updatedAt }
@@ -3354,9 +3355,9 @@ function activate(api) {
     }
 
     // Tier 0: instant title/taskName/project/branch match
-    const titleMatches = inScopeSessions
-      .filter((s) => matchesTerms(s.searchHaystack, terms))
-      .slice(0, MAX_RESULTS);
+    const allTitleMatches = inScopeSessions
+      .filter((s) => matchesTerms(s.searchHaystack, terms));
+    const titleMatches = allTitleMatches.slice(0, MAX_RESULTS);
 
     if (scope === "title-only") {
       isSearching = false;
@@ -3387,34 +3388,7 @@ function activate(api) {
       return;
     }
 
-    // Native worker requires >= 2 chars; handle 1-char queries cleanly using cached transcripts + titles
-    if (trimmed.length < 2) {
-      isSearching = false;
-      selectedIdx = 0;
-      if (scope === "user-only") {
-        const cachedHits = [];
-        for (const s of inScopeSessions) {
-          const cached = promptCache.get(s.sessionId);
-          if (!cached) continue;
-          const prompts = getPromptsFromEntry(cached, includeScheduledTriggers && s.isScheduled);
-          const hits = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
-          if (hits.length) {
-            cachedHits.push({ ...s, matchKind: "user", snippet: "", userHits: hits });
-            if (cachedHits.length >= MAX_RESULTS) break;
-          }
-        }
-        currentResults = cachedHits;
-        statusText = "输入至少 2 个字符检索完整对话正文（当前仅显示已缓存命中）";
-      } else {
-        currentResults = titleMatches.map((s) => ({ ...s, matchKind: "title", snippet: "", userHits: [] }));
-        statusText = "输入至少 2 个字符检索对话正文（当前显示标题匹配）";
-      }
-      statusMeta = `${currentResults.length} 条`;
-      renderResults();
-      return;
-    }
-
-    // Immediate visual feedback during debounce
+    // Immediate visual feedback during debounce (zero IPC for both 1-char & multi-char queries)
     if (tier0Only) {
       isSearching = true;
       selectedIdx = 0;
@@ -3438,6 +3412,339 @@ function activate(api) {
       statusText = `正在${rangeLabel}内检索${scopeLabel}…`;
       statusMeta = `${inScopeSessions.length} 会话候选`;
       renderResults();
+      return;
+    }
+
+    // Native cowork-search worker hard-rejects query.length < 2 (returns []).
+    // Handle 1-char queries (especially CJK single characters like "卡") via prioritized
+    // direct transcript scan: Pass 1 synchronous evalCache/promptCache reuse, Pass 2
+    // title-match-first concurrent scan with streaming UI updates & full cache population.
+    if (trimmed.length < 2) {
+      const lowerQuery = trimmed.toLowerCase();
+      const evalCache = getOrCreateQueryEvalCache(lowerQuery, scope, includeScheduledTriggers);
+      const titleMatchIds = new Set(allTitleMatches.map((s) => s.sessionId));
+      const prioritized = [
+        ...allTitleMatches,
+        ...inScopeSessions.filter((s) => !titleMatchIds.has(s.sessionId)),
+      ];
+
+      if (!prioritized.length) {
+        isSearching = false;
+        selectedIdx = 0;
+        currentResults = [];
+        const elapsed = Math.round(performance.now() - t0);
+        statusText = `${rangeLabel}内暂无可检索会话`;
+        statusMeta = `${elapsed}ms`;
+        lastSearchStats = {
+          query: trimmed,
+          scope,
+          timeRange,
+          scheduledMode,
+          includeArchived,
+          sinceMs: sinceMs ?? null,
+          workerCandidates: 0,
+          scheduledScanned: 0,
+          refinedCount: 0,
+          cacheHits: 0,
+          reusedSessions: 0,
+          deltaScanned: 0,
+          workerBypassed: true,
+          reuseMode: "single-char-direct",
+          truncatedCount: 0,
+          resultCount: 0,
+          elapsedMs: elapsed,
+        };
+        renderResults();
+        return;
+      }
+
+      if (scope === "all") {
+        const merged = new Map();
+        for (const s of titleMatches) {
+          merged.set(s.sessionId, { ...s, matchKind: "title", snippet: "", snippetKind: "", userHits: [] });
+        }
+        const mergeHit = (sess, matched) => {
+          if (!matched) return;
+          const taskName = sess.scheduledTaskName || matched.detectedTaskName || sess.scheduledTaskId || "";
+          const existing = merged.get(sess.sessionId);
+          if (existing) {
+            existing.snippet = matched.snippet;
+            existing.snippetKind = matched.snippetKind;
+            existing.locatePrompt = matched.locatePrompt || null;
+            if (taskName) existing.scheduledTaskName = taskName;
+            existing.matchKind = "both";
+          } else {
+            merged.set(sess.sessionId, {
+              ...sess,
+              scheduledTaskName: taskName,
+              matchKind: "content",
+              snippet: matched.snippet,
+              snippetKind: matched.snippetKind,
+              locatePrompt: matched.locatePrompt || null,
+              userHits: [],
+            });
+          }
+        };
+
+        const uncachedAll = [];
+        let scannedCount = 0;
+        let scheduledScanned = 0;
+        let cacheHits = 0;
+
+        for (const sess of prioritized) {
+          const prevEval = evalCache.bySid.get(sess.sessionId);
+          if (prevEval && prevEval.lastActivityAt === sess.lastActivityAt) {
+            scannedCount += 1;
+            cacheHits += 1;
+            if (sess.isScheduled) scheduledScanned += 1;
+            if (prevEval.hitObj) mergeHit(sess, prevEval.hitObj);
+            continue;
+          }
+          const cached = promptCache.get(sess.sessionId);
+          if (cached && cached.lastActivityAt === sess.lastActivityAt) {
+            touchPromptCache(sess.sessionId, cached);
+            const matched = matchTranscriptDataForAll(cached, terms, includeScheduledTriggers && sess.isScheduled);
+            evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj: matched });
+            scannedCount += 1;
+            cacheHits += 1;
+            if (sess.isScheduled) scheduledScanned += 1;
+            if (matched) mergeHit(sess, matched);
+            continue;
+          }
+          uncachedAll.push(sess);
+        }
+
+        const uncachedTitleCount = uncachedAll.filter((s) => titleMatchIds.has(s.sessionId)).length;
+        const scanLimit = Math.max(SINGLE_CHAR_SCAN_CAP, uncachedTitleCount);
+        const uncachedToScan = uncachedAll.slice(0, scanLimit);
+        const truncatedCount = Math.max(0, uncachedAll.length - uncachedToScan.length);
+        const plannedTotal = scannedCount + uncachedToScan.length;
+
+        const buildSortedAll = () => [...merged.values()]
+          .sort((a, b) => {
+            const scoreA = a.matchKind === "both" ? 2 : (a.matchKind === "title" ? 1 : 0);
+            const scoreB = b.matchKind === "both" ? 2 : (b.matchKind === "title" ? 1 : 0);
+            if (scoreA !== scoreB) return scoreB - scoreA;
+            return (b.lastActivityAt || 0) - (a.lastActivityAt || 0);
+          })
+          .slice(0, MAX_RESULTS);
+
+        if (uncachedToScan.length > 0) {
+          isSearching = true;
+          selectedIdx = 0;
+          currentResults = buildSortedAll();
+          statusText = cacheHits > 0
+            ? `已复用 ${cacheHits} 个会话，正在单字直扫 ${uncachedToScan.length} 个会话…`
+            : `正在单字直扫${rangeLabel}内的 ${plannedTotal} 个会话…`;
+          statusMeta = `全部消息 · 单字直扫`;
+          renderResults();
+
+          let cursor = 0;
+          const CONCURRENCY = 4;
+          const runOneCharAllWorker = async () => {
+            while (cursor < uncachedToScan.length) {
+              if (seq !== searchSeq) return;
+              const sess = uncachedToScan[cursor++];
+              const { data, fromCache } = await loadSessionTranscriptData(sess.sessionId, sess.lastActivityAt);
+              if (seq !== searchSeq) return;
+              scannedCount += 1;
+              if (sess.isScheduled) scheduledScanned += 1;
+              if (fromCache) cacheHits += 1;
+              const matched = matchTranscriptDataForAll(data, terms, includeScheduledTriggers && sess.isScheduled);
+              evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj: matched });
+              if (matched) mergeHit(sess, matched);
+              currentResults = buildSortedAll();
+              statusText = `正在单字直扫 ${scannedCount}/${plannedTotal} · 已命中 ${merged.size} 个会话…`;
+              scheduleRenderList();
+            }
+          };
+          const workers = [];
+          for (let i = 0; i < Math.min(CONCURRENCY, uncachedToScan.length); i++) {
+            workers.push(runOneCharAllWorker());
+          }
+          await Promise.all(workers);
+          if (seq !== searchSeq) return;
+        }
+
+        const list = buildSortedAll();
+        isSearching = false;
+        selectedIdx = 0;
+        currentResults = list;
+        const elapsed = Math.round(performance.now() - t0);
+        const truncNote = truncatedCount > 0 ? ` · 已扫最近 ${scannedCount}/${prioritized.length}` : "";
+        statusText = `共命中 ${list.length} 个会话（${rangeLabel} · 全部消息${truncNote}）`;
+        statusMeta = uncachedToScan.length === 0
+          ? `${elapsed}ms · 全量复用 ${cacheHits}`
+          : `${elapsed}ms · 单字直扫 ${scannedCount}（缓存 ${cacheHits}）`;
+        lastSearchStats = {
+          query: trimmed,
+          scope,
+          timeRange,
+          scheduledMode,
+          includeArchived,
+          sinceMs: sinceMs ?? null,
+          workerCandidates: plannedTotal,
+          scheduledScanned,
+          refinedCount: scannedCount,
+          cacheHits,
+          reusedSessions: cacheHits,
+          deltaScanned: uncachedToScan.length,
+          workerBypassed: true,
+          reuseMode: uncachedToScan.length === 0 ? "full-cache" : "single-char-direct",
+          truncatedCount,
+          resultCount: list.length,
+          elapsedMs: elapsed,
+        };
+        renderResults();
+        return;
+      }
+
+      // Single-char USER-ONLY prioritized direct scan
+      const confirmed = [];
+      const uncachedAll = [];
+      let scannedCount = 0;
+      let scheduledScanned = 0;
+      let cacheHits = 0;
+
+      for (const sess of prioritized) {
+        const prevEval = evalCache.bySid.get(sess.sessionId);
+        if (prevEval && prevEval.lastActivityAt === sess.lastActivityAt) {
+          scannedCount += 1;
+          cacheHits += 1;
+          if (sess.isScheduled) scheduledScanned += 1;
+          if (prevEval.hitObj) confirmed.push(prevEval.hitObj);
+          continue;
+        }
+        const cached = promptCache.get(sess.sessionId);
+        if (cached && cached.lastActivityAt === sess.lastActivityAt) {
+          touchPromptCache(sess.sessionId, cached);
+          const prompts = getPromptsFromEntry(cached, includeScheduledTriggers && sess.isScheduled);
+          const matchedPrompts = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+          const hitObj = matchedPrompts.length > 0
+            ? {
+              ...sess,
+              scheduledTaskName: sess.scheduledTaskName || cached.detectedTaskName || sess.scheduledTaskId || "",
+              matchKind: "user",
+              snippet: "",
+              userHits: matchedPrompts,
+            }
+            : null;
+          evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj });
+          scannedCount += 1;
+          cacheHits += 1;
+          if (sess.isScheduled) scheduledScanned += 1;
+          if (hitObj) confirmed.push(hitObj);
+          continue;
+        }
+        uncachedAll.push(sess);
+      }
+
+      const uncachedTitleCount = uncachedAll.filter((s) => titleMatchIds.has(s.sessionId)).length;
+      const scanLimit = Math.max(SINGLE_CHAR_SCAN_CAP, uncachedTitleCount);
+      const uncachedToScan = uncachedAll.slice(0, scanLimit);
+      const truncatedCount = Math.max(0, uncachedAll.length - uncachedToScan.length);
+      const plannedTotal = scannedCount + uncachedToScan.length;
+
+      const sortOneCharConfirmed = () => {
+        confirmed.sort((a, b) => {
+          const tsA = a.userHits[0]?.ts || a.lastActivityAt || 0;
+          const tsB = b.userHits[0]?.ts || b.lastActivityAt || 0;
+          return tsB - tsA;
+        });
+        currentResults = confirmed.slice(0, MAX_RESULTS);
+      };
+
+      const flushOneCharProgress = (done = false) => {
+        if (seq !== searchSeq) return;
+        sortOneCharConfirmed();
+        const elapsed = Math.round(performance.now() - t0);
+        if (done) {
+          isSearching = false;
+          selectedIdx = 0;
+          const totalMsgHits = confirmed.reduce((acc, it) => acc + it.userHits.length, 0);
+          const truncNote = truncatedCount > 0 ? ` · 已扫最近 ${scannedCount}/${prioritized.length}` : "";
+          statusText = confirmed.length > 0
+            ? `命中 ${confirmed.length} 个会话 / ${totalMsgHits} 条用户消息（${rangeLabel}${truncNote}）`
+            : `${rangeLabel}未命中包含「${trimmed}」的用户消息${truncNote}`;
+          statusMeta = uncachedToScan.length === 0
+            ? `${elapsed}ms · 全量复用 ${cacheHits}`
+            : `${elapsed}ms · 单字直扫 ${scannedCount}（缓存 ${cacheHits}）`;
+          lastSearchStats = {
+            query: trimmed,
+            scope,
+            timeRange,
+            scheduledMode,
+            includeArchived,
+            sinceMs: sinceMs ?? null,
+            workerCandidates: plannedTotal,
+            scheduledScanned,
+            refinedCount: scannedCount,
+            cacheHits,
+            reusedSessions: cacheHits,
+            deltaScanned: uncachedToScan.length,
+            workerBypassed: true,
+            reuseMode: uncachedToScan.length === 0 ? "full-cache" : "single-char-direct",
+            truncatedCount,
+            resultCount: currentResults.length,
+            elapsedMs: elapsed,
+          };
+          renderResults();
+        } else {
+          statusText = `正在单字直扫用户消息 ${scannedCount}/${plannedTotal} · 已命中 ${confirmed.length} 个会话…`;
+          statusMeta = `单字直扫 · 已过滤 AI 回复`;
+          scheduleRenderList();
+        }
+      };
+
+      if (!uncachedToScan.length) {
+        flushOneCharProgress(true);
+        return;
+      }
+
+      isSearching = true;
+      selectedIdx = 0;
+      sortOneCharConfirmed();
+      statusText = cacheHits > 0
+        ? `已复用 ${cacheHits} 个会话，正在单字直扫 ${uncachedToScan.length} 个会话…`
+        : `正在单字直扫${rangeLabel}内的 ${plannedTotal} 个会话…`;
+      statusMeta = confirmed.length > 0 ? `已命中 ${confirmed.length} 个会话` : `单字直扫`;
+      renderResults();
+
+      let cursor = 0;
+      const CONCURRENCY = 4;
+      const runOneCharUserWorker = async () => {
+        while (cursor < uncachedToScan.length) {
+          if (seq !== searchSeq) return;
+          const sess = uncachedToScan[cursor++];
+          const { data, fromCache } = await loadSessionTranscriptData(sess.sessionId, sess.lastActivityAt);
+          if (seq !== searchSeq) return;
+          scannedCount += 1;
+          if (sess.isScheduled) scheduledScanned += 1;
+          if (fromCache) cacheHits += 1;
+
+          const prompts = getPromptsFromEntry(data, includeScheduledTriggers && sess.isScheduled);
+          const matchedPrompts = prompts.filter((p) => matchesTerms(p.text, terms)).reverse();
+          const hitObj = matchedPrompts.length > 0
+            ? {
+              ...sess,
+              scheduledTaskName: sess.scheduledTaskName || data.detectedTaskName || sess.scheduledTaskId || "",
+              matchKind: "user",
+              snippet: "",
+              userHits: matchedPrompts,
+            }
+            : null;
+          evalCache.bySid.set(sess.sessionId, { lastActivityAt: sess.lastActivityAt, hitObj });
+          if (hitObj) confirmed.push(hitObj);
+          flushOneCharProgress(false);
+        }
+      };
+      const workers = [];
+      for (let i = 0; i < Math.min(CONCURRENCY, uncachedToScan.length); i++) {
+        workers.push(runOneCharUserWorker());
+      }
+      await Promise.all(workers);
+      if (seq !== searchSeq) return;
+      flushOneCharProgress(true);
       return;
     }
 
@@ -4058,7 +4365,9 @@ function activate(api) {
     } else if (!isOpen) {
       activeView = DEFAULT_VIEW;
     }
+    const wasOpen = isOpen;
     isOpen = true;
+    if (!wasOpen) sessionsLoadedAt = 0;
     rootEl.setAttribute("data-theme", detectDarkMode() ? "dark" : "light");
     rootEl.hidden = false;
     expandedSessions.clear();
