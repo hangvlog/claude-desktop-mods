@@ -255,46 +255,48 @@ function activate(api) {
       }
     }
 
-    // 4. Shift Main Conversation & Composer Left to Leave Open Space on the Right
+    // 4. Shift Main Conversation & Composer Left Together (pixel-locked alignment)
     if (opts.enableShiftLeft) {
       if (opts.shiftMode === "align-left") {
         const leftPx = `${opts.leftOffsetPx}px`;
         parts.push(`
           @media (min-width: 960px) {
+            html[data-cdm-cxl-mode] div:has(> [data-epitaxy-chat-column]),
+            html[data-cdm-cxl-mode] [data-claude-chat-column] {
+              padding-left: ${leftPx} !important;
+              box-sizing: border-box !important;
+            }
+            html[data-cdm-cxl-mode] [data-epitaxy-chat-column],
             html[data-cdm-cxl-mode] [data-epitaxy-transcript-region] [role="feed"],
-            html[data-cdm-cxl-mode] [data-claude-chat-column] [role="feed"],
             html[data-cdm-cxl-mode] [data-epitaxy-transcript-region] [role="feed"] > div,
+            html[data-cdm-cxl-mode] [data-epitaxy-transcript-region] .mx-auto,
+            html[data-cdm-cxl-mode] [data-claude-chat-column] [role="feed"],
             html[data-cdm-cxl-mode] [data-claude-chat-column] [role="feed"] > div,
-            html[data-cdm-cxl-mode] [data-code-composer-column] > div,
-            html[data-cdm-cxl-mode] [data-composer-card-holder],
-            html[data-cdm-cxl-mode] [data-cds="ChatComposer"] {
+            html[data-cdm-cxl-mode] [data-claude-chat-column] [data-composer-card-holder] {
               margin-left: 0 !important;
               margin-right: auto !important;
             }
-            html[data-cdm-cxl-mode] [data-epitaxy-transcript-region],
-            html[data-cdm-cxl-mode] [data-claude-chat-column],
-            html[data-cdm-cxl-mode] [data-code-composer-column] {
-              padding-left: ${leftPx} !important;
-              box-sizing: border-box !important;
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] div:has(> [data-epitaxy-chat-column]),
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-claude-chat-column] {
+              padding-left: 0px !important;
             }
           }
         `);
       } else {
-        // Reserve space on the right while keeping transcript + composer locked in alignment.
-        // Uses container-aware clamp so narrow windows or split panes never squish below 560px.
+        // Apply right reserve on the SINGLE common parent of BOTH transcript region and
+        // [data-epitaxy-chat-column] (the bottom composer), so messages and composer shift
+        // left by the exact same pixels at full native width — never shrinking the composer.
         const reservePx = opts.rightReservePx;
         parts.push(`
           @media (min-width: 960px) {
-            html[data-cdm-cxl-mode] [data-epitaxy-transcript-region],
-            html[data-cdm-cxl-mode] [data-claude-chat-column],
-            html[data-cdm-cxl-mode] [data-code-composer-column] {
+            html[data-cdm-cxl-mode] div:has(> [data-epitaxy-chat-column]),
+            html[data-cdm-cxl-mode] [data-claude-chat-column] {
               padding-right: clamp(0px, calc(100vw - 860px), ${reservePx}px) !important;
               box-sizing: border-box !important;
             }
             /* Prevent split panes (two side-by-side panes) from over-reserving */
-            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-epitaxy-transcript-region],
-            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-claude-chat-column],
-            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-code-composer-column] {
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] div:has(> [data-epitaxy-chat-column]),
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-claude-chat-column] {
               padding-right: 0px !important;
             }
           }
@@ -345,8 +347,9 @@ function activate(api) {
 
   window.__cdmCodexLiteDebug = () => {
     const userMsg = document.querySelector('[data-cds="UserMessage"]');
-    const region = document.querySelector('[data-epitaxy-transcript-region], [data-claude-chat-column]');
-    const composerCol = document.querySelector('[data-code-composer-column]');
+    const chatHost = document.querySelector('div:has(> [data-epitaxy-chat-column]), [data-claude-chat-column]');
+    const transcriptRow = document.querySelector('[data-epitaxy-transcript-region] [role="feed"] > div');
+    const composerCol = document.querySelector('[data-epitaxy-chat-column]');
     const composer = document.querySelector('[data-cds="ChatComposer"]');
     return {
       version: api.version,
@@ -354,8 +357,10 @@ function activate(api) {
       options: opts,
       computed: {
         userBubbleBg: userMsg ? getComputedStyle(userMsg).getPropertyValue("--cds-bg-user-message").trim() : null,
-        transcriptPaddingRight: region ? getComputedStyle(region).paddingRight : null,
-        composerColPaddingRight: composerCol ? getComputedStyle(composerCol).paddingRight : null,
+        chatHostPaddingRight: chatHost ? getComputedStyle(chatHost).paddingRight : null,
+        transcriptLeft: transcriptRow ? Math.round(transcriptRow.getBoundingClientRect().left) : null,
+        composerColLeft: composerCol ? Math.round(composerCol.getBoundingClientRect().left) : null,
+        composerWidth: composer ? Math.round(composer.getBoundingClientRect().width) : null,
         composerRadius: composer ? getComputedStyle(composer).borderRadius : null,
       },
     };
