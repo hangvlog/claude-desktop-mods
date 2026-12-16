@@ -1,12 +1,12 @@
-// Codex 风格 UI (v1.1.0): Pixel-calibrated Codex (ChatGPT Desktop) skin for Claude Desktop.
-// Calibrated directly against the real macOS Codex Desktop window:
-// - Dark mode: #1e1e1e charcoal sidebar + #181818 calm graphite seamless main canvas,
-//   borderless header, #223d72 deep-blue single-layer user pill bubble with crisp white text,
-//   borderless soft #2c2c2c inline code chips, #303030 elevated rounded composer,
-//   and #3c66bf Codex blue circular send button.
-// - Every visual dimension is controlled by an independent toggle and explicitly coexists
-//   with Color Tabs, Session Status Glow, Recent Sessions, Smart Search, Topic Board,
-//   Session Project Tag, User Message Minimap, and Tab ZH-CN.
+// Codex 风格 UI (v1.2.0): Extracted directly from ChatGPT (Codex) Electron webview.asar.
+// Key real-source tokens from Codex Electron:
+//   - Foreground: light-dark(#1a1c1f, #dfdfdf)  (--gray-fixed-150)
+//   - Surfaces (dark): sidebar #1e1e1e, main canvas #181818, cards #212121, elevated composer #2b2b2b
+//   - Font: -apple-system-body, ui-sans-serif, -apple-system, "PingFang SC", system-ui, sans-serif
+//   - Markdown: 14px, line-height 1.5 (21px), borderless inline code (padding 1px 6px, radius 6px)
+//   - User bubble (.compactMessageBubble): max-width min(456px, 100%), padding 8px 14px,
+//     radius 18px, bg light-dark(#e8f3fe, #173e76), fg light-dark(#0c274a, #f6fafe), line-height 1.42
+//   - Composer: unified rounded card wrapping both editor card and bottom chin bar (20px radius)
 function activate(api) {
   const s = api.settings || {};
 
@@ -24,60 +24,59 @@ function activate(api) {
     userBubbleColorStyle: String(s.userBubbleColorStyle || "codex-blue"),
     userBubbleCustomColor: /^#[0-9A-Fa-f]{6}$/.test(String(s.userBubbleCustomColor || ""))
       ? String(s.userBubbleCustomColor)
-      : "#223D72",
+      : "#173E76",
     userBubbleColorStrength: String(s.userBubbleColorStrength || "medium"),
     enableCompactTools: s.enableCompactTools !== false,
     enableCompactSidebar: s.enableCompactSidebar !== false,
     enableChatWidth: s.enableChatWidth !== false,
-    chatMaxWidth: Number(s.chatMaxWidth) || 800,
+    chatMaxWidth: Number(s.chatMaxWidth) || 768,
     enableMicroChrome: s.enableMicroChrome !== false,
   };
 
-  // Real pixel-calibrated Codex palettes (dark sidebar is slightly lighter charcoal #1e1e1e
-  // than the calm #181818 main canvas, matching the live macOS Codex Desktop window).
   const PALETTES = {
     "codex-neutral": {
       light: {
         sidebar: "#f9f9f9",
         canvas: "#ffffff",
+        card: "#f7f7f8",
         surface2: "#ffffff",
-        surface3: "#f4f4f5",
+        surface3: "#f3f3f4",
         popover: "#ffffff",
         composerBg: "#ffffff",
-        composerBorder: "rgba(15, 23, 42, 0.12)",
-        seam: "rgba(15, 23, 42, 0.07)",
-        textPrimary: "#171717",
-        textSecondary: "#5d5d5d",
-        textMuted: "#8f8f8f",
-        border: "rgba(15, 23, 42, 0.08)",
-        borderStrong: "rgba(15, 23, 42, 0.14)",
+        composerBorder: "rgba(26, 28, 31, 0.11)",
+        seam: "rgba(26, 28, 31, 0.07)",
+        textPrimary: "#1a1c1f",
+        textSecondary: "rgba(26, 28, 31, 0.68)",
+        textMuted: "rgba(26, 28, 31, 0.48)",
+        border: "rgba(26, 28, 31, 0.08)",
+        borderStrong: "rgba(26, 28, 31, 0.14)",
         accent: "#2c67c5",
         accentHover: "#1f4e94",
         accentSoft: "rgba(44, 103, 197, 0.10)",
         sendBg: "#2c67c5",
         sendHover: "#2255a8",
         sendFg: "#ffffff",
-        primaryBg: "#171717",
-        primaryHover: "#333333",
+        primaryBg: "#1a1c1f",
+        primaryHover: "#33363b",
         primaryFg: "#ffffff",
-        inlineCodeBg: "#efefef",
-        inlineCodeFg: "#171717",
+        inlineCodeBg: "rgba(26, 28, 31, 0.065)",
+        inlineCodeFg: "#1a1c1f",
         codeBg: "#f6f6f7",
         selectionBg: "rgba(44, 103, 197, 0.16)",
-        sidebarActive: "rgba(0, 0, 0, 0.06)",
       },
       dark: {
         sidebar: "#1e1e1e",
         canvas: "#181818",
-        surface2: "#242424",
-        surface3: "#2c2c2c",
+        card: "#212121",
+        surface2: "#262626",
+        surface3: "#2e2e2e",
         popover: "#262626",
-        composerBg: "#303030",
-        composerBorder: "rgba(255, 255, 255, 0.10)",
+        composerBg: "#2b2b2b",
+        composerBorder: "rgba(255, 255, 255, 0.09)",
         seam: "rgba(255, 255, 255, 0.06)",
-        textPrimary: "#ececec",
-        textSecondary: "#9e9ea3",
-        textMuted: "#737378",
+        textPrimary: "#dfdfdf",
+        textSecondary: "rgba(255, 255, 255, 0.65)",
+        textMuted: "rgba(255, 255, 255, 0.44)",
         border: "rgba(255, 255, 255, 0.08)",
         borderStrong: "rgba(255, 255, 255, 0.14)",
         accent: "#4ea1ff",
@@ -86,31 +85,31 @@ function activate(api) {
         sendBg: "#3c66bf",
         sendHover: "#4a77d4",
         sendFg: "#ffffff",
-        primaryBg: "#ececec",
-        primaryHover: "#d8d8dc",
+        primaryBg: "#e6e6e6",
+        primaryHover: "#d0d0d4",
         primaryFg: "#181818",
-        inlineCodeBg: "#2c2c2c",
-        inlineCodeFg: "#e8e8ea",
+        inlineCodeBg: "rgba(255, 255, 255, 0.085)",
+        inlineCodeFg: "#e4e4e7",
         codeBg: "#141414",
         selectionBg: "rgba(60, 102, 191, 0.34)",
-        sidebarActive: "#2a2a2a",
       },
     },
     "tokyo-night": {
       light: {
         sidebar: "#eff1f8",
         canvas: "#fafbff",
+        card: "#f2f4fb",
         surface2: "#ffffff",
-        surface3: "#eef0f8",
+        surface3: "#eceff8",
         popover: "#ffffff",
         composerBg: "#ffffff",
-        composerBorder: "rgba(52, 59, 88, 0.13)",
-        seam: "rgba(52, 59, 88, 0.09)",
+        composerBorder: "rgba(52, 59, 88, 0.12)",
+        seam: "rgba(52, 59, 88, 0.08)",
         textPrimary: "#1f2335",
         textSecondary: "#565f89",
         textMuted: "#7e87ab",
-        border: "rgba(52, 59, 88, 0.10)",
-        borderStrong: "rgba(52, 59, 88, 0.18)",
+        border: "rgba(52, 59, 88, 0.09)",
+        borderStrong: "rgba(52, 59, 88, 0.17)",
         accent: "#3d59a1",
         accentHover: "#2e4685",
         accentSoft: "rgba(61, 89, 161, 0.12)",
@@ -120,57 +119,57 @@ function activate(api) {
         primaryBg: "#1f2335",
         primaryHover: "#343b58",
         primaryFg: "#ffffff",
-        inlineCodeBg: "#eaedf7",
+        inlineCodeBg: "rgba(52, 59, 88, 0.08)",
         inlineCodeFg: "#1f2335",
         codeBg: "#f2f4fb",
         selectionBg: "rgba(61, 89, 161, 0.18)",
-        sidebarActive: "rgba(61, 89, 161, 0.10)",
       },
       dark: {
         sidebar: "#1d1f2b",
         canvas: "#161722",
-        surface2: "#202331",
-        surface3: "#262a3c",
+        card: "#1e202e",
+        surface2: "#232638",
+        surface3: "#2a2e42",
         popover: "#232638",
-        composerBg: "#262a3e",
-        composerBorder: "rgba(122, 162, 247, 0.16)",
-        seam: "rgba(122, 162, 247, 0.09)",
+        composerBg: "#24283b",
+        composerBorder: "rgba(122, 162, 247, 0.14)",
+        seam: "rgba(122, 162, 247, 0.08)",
         textPrimary: "#c8d3f5",
         textSecondary: "#9aa5ce",
         textMuted: "#6c769c",
-        border: "rgba(122, 162, 247, 0.12)",
-        borderStrong: "rgba(122, 162, 247, 0.22)",
+        border: "rgba(122, 162, 247, 0.11)",
+        borderStrong: "rgba(122, 162, 247, 0.20)",
         accent: "#7aa2f7",
         accentHover: "#9ab8fa",
-        accentSoft: "rgba(122, 162, 247, 0.18)",
+        accentSoft: "rgba(122, 162, 247, 0.16)",
         sendBg: "#4c72c9",
         sendHover: "#5e86e0",
         sendFg: "#ffffff",
         primaryBg: "#7aa2f7",
         primaryHover: "#9ab8fa",
         primaryFg: "#15161e",
-        inlineCodeBg: "#25293d",
+        inlineCodeBg: "rgba(122, 162, 247, 0.12)",
         inlineCodeFg: "#d5defa",
         codeBg: "#12131c",
         selectionBg: "rgba(122, 162, 247, 0.26)",
-        sidebarActive: "#262a3c",
       },
     },
     github: {
       light: {
         sidebar: "#f6f8fa",
         canvas: "#ffffff",
+        card: "#f6f8fa",
         surface2: "#ffffff",
-        surface3: "#f6f8fa",
+        surface3: "#eff2f5",
         popover: "#ffffff",
         composerBg: "#ffffff",
-        composerBorder: "rgba(31, 35, 40, 0.14)",
-        seam: "rgba(31, 35, 40, 0.09)",
+        composerBorder: "rgba(31, 35, 40, 0.13)",
+        seam: "rgba(31, 35, 40, 0.08)",
         textPrimary: "#1f2328",
         textSecondary: "#59636e",
         textMuted: "#818b98",
-        border: "rgba(31, 35, 40, 0.10)",
-        borderStrong: "rgba(31, 35, 40, 0.18)",
+        border: "rgba(31, 35, 40, 0.09)",
+        borderStrong: "rgba(31, 35, 40, 0.17)",
         accent: "#0969da",
         accentHover: "#0550ae",
         accentSoft: "rgba(9, 105, 218, 0.11)",
@@ -180,57 +179,57 @@ function activate(api) {
         primaryBg: "#1f2328",
         primaryHover: "#32383f",
         primaryFg: "#ffffff",
-        inlineCodeBg: "#eff2f5",
+        inlineCodeBg: "rgba(31, 35, 40, 0.07)",
         inlineCodeFg: "#1f2328",
         codeBg: "#f6f8fa",
         selectionBg: "rgba(9, 105, 218, 0.16)",
-        sidebarActive: "rgba(31, 35, 40, 0.06)",
       },
       dark: {
         sidebar: "#141920",
         canvas: "#0d1117",
-        surface2: "#161b22",
-        surface3: "#21262d",
+        card: "#161b22",
+        surface2: "#1c2128",
+        surface3: "#242a33",
         popover: "#161b22",
-        composerBg: "#1f252e",
-        composerBorder: "rgba(240, 246, 252, 0.12)",
+        composerBg: "#1c222b",
+        composerBorder: "rgba(240, 246, 252, 0.11)",
         seam: "rgba(240, 246, 252, 0.07)",
-        textPrimary: "#e6edf3",
+        textPrimary: "#dfe6ee",
         textSecondary: "#9198a1",
         textMuted: "#656c76",
-        border: "rgba(240, 246, 252, 0.09)",
-        borderStrong: "rgba(240, 246, 252, 0.18)",
+        border: "rgba(240, 246, 252, 0.08)",
+        borderStrong: "rgba(240, 246, 252, 0.16)",
         accent: "#58a6ff",
         accentHover: "#79c0ff",
-        accentSoft: "rgba(88, 166, 255, 0.16)",
+        accentSoft: "rgba(88, 166, 255, 0.15)",
         sendBg: "#2f6fd6",
         sendHover: "#4080e8",
         sendFg: "#ffffff",
         primaryBg: "#f0f6fc",
         primaryHover: "#d0d7de",
         primaryFg: "#0d1117",
-        inlineCodeBg: "#21262d",
+        inlineCodeBg: "rgba(240, 246, 252, 0.09)",
         inlineCodeFg: "#e6edf3",
         codeBg: "#0a0e14",
         selectionBg: "rgba(88, 166, 255, 0.24)",
-        sidebarActive: "#21262d",
       },
     },
     linear: {
       light: {
         sidebar: "#f5f6f8",
         canvas: "#ffffff",
+        card: "#f6f7f9",
         surface2: "#ffffff",
-        surface3: "#f4f5f7",
+        surface3: "#eff1f5",
         popover: "#ffffff",
         composerBg: "#ffffff",
-        composerBorder: "rgba(17, 19, 24, 0.12)",
+        composerBorder: "rgba(17, 19, 24, 0.11)",
         seam: "rgba(17, 19, 24, 0.07)",
         textPrimary: "#111318",
         textSecondary: "#575c68",
         textMuted: "#878d9c",
         border: "rgba(17, 19, 24, 0.08)",
-        borderStrong: "rgba(17, 19, 24, 0.15)",
+        borderStrong: "rgba(17, 19, 24, 0.14)",
         accent: "#5e6ad2",
         accentHover: "#4d58bf",
         accentSoft: "rgba(94, 106, 210, 0.11)",
@@ -240,40 +239,39 @@ function activate(api) {
         primaryBg: "#111318",
         primaryHover: "#282c36",
         primaryFg: "#ffffff",
-        inlineCodeBg: "#eff1f5",
+        inlineCodeBg: "rgba(17, 19, 24, 0.065)",
         inlineCodeFg: "#111318",
         codeBg: "#f6f7f9",
         selectionBg: "rgba(94, 106, 210, 0.16)",
-        sidebarActive: "rgba(17, 19, 24, 0.06)",
       },
       dark: {
         sidebar: "#191b20",
         canvas: "#121317",
-        surface2: "#1b1d23",
-        surface3: "#242730",
+        card: "#1a1c22",
+        surface2: "#21242c",
+        surface3: "#282c36",
         popover: "#1d1f26",
-        composerBg: "#252830",
-        composerBorder: "rgba(255, 255, 255, 0.10)",
+        composerBg: "#22252d",
+        composerBorder: "rgba(255, 255, 255, 0.09)",
         seam: "rgba(255, 255, 255, 0.06)",
-        textPrimary: "#f0f2f6",
+        textPrimary: "#e2e5ec",
         textSecondary: "#8a8f98",
         textMuted: "#62666d",
         border: "rgba(255, 255, 255, 0.08)",
         borderStrong: "rgba(255, 255, 255, 0.14)",
         accent: "#818cf8",
         accentHover: "#a5b4fc",
-        accentSoft: "rgba(129, 140, 248, 0.17)",
+        accentSoft: "rgba(129, 140, 248, 0.16)",
         sendBg: "#5e6ad2",
         sendHover: "#707ce0",
         sendFg: "#ffffff",
         primaryBg: "#f0f2f6",
         primaryHover: "#dcdfe6",
         primaryFg: "#121317",
-        inlineCodeBg: "#242730",
+        inlineCodeBg: "rgba(255, 255, 255, 0.085)",
         inlineCodeFg: "#eceef4",
         codeBg: "#0e0f13",
         selectionBg: "rgba(129, 140, 248, 0.25)",
-        sidebarActive: "#252830",
       },
     },
   };
@@ -299,29 +297,29 @@ function activate(api) {
     const strength = opts.userBubbleColorStrength;
     const style = opts.userBubbleColorStyle;
 
-    // Default: pixel-matched Codex Desktop deep navy-blue pill (#223d72 in dark)
+    // Exact Codex Electron source: light-dark(#e8f3fe, #173e76) / fg light-dark(#0c274a, #f6fafe)
     if (style === "codex-blue") {
       if (strength === "subtle") {
         return {
-          lightBg: "#eaf2fe",
-          lightFg: "#14294a",
-          darkBg: "#1c3159",
-          darkFg: "#eef4ff",
+          lightBg: "#eef5fe",
+          lightFg: "#0c274a",
+          darkBg: "#15335e",
+          darkFg: "#edf4fd",
         };
       }
       if (strength === "vivid") {
         return {
-          lightBg: "#2b63c9",
+          lightBg: "#2861c7",
           lightFg: "#ffffff",
-          darkBg: "#284c91",
+          darkBg: "#1f4f94",
           darkFg: "#ffffff",
         };
       }
       return {
-        lightBg: "#e3eefe",
-        lightFg: "#13294b",
-        darkBg: "#223d72",
-        darkFg: "#f5f8ff",
+        lightBg: "#e8f3fe",
+        lightFg: "#0c274a",
+        darkBg: "#173e76",
+        darkFg: "#f6fafe",
       };
     }
 
@@ -329,24 +327,24 @@ function activate(api) {
       if (strength === "subtle") {
         return {
           lightBg: "#f4f4f5",
-          lightFg: "#171717",
-          darkBg: "#272729",
-          darkFg: "#ececec",
+          lightFg: "#1a1c1f",
+          darkBg: "#262628",
+          darkFg: "#e4e4e7",
         };
       }
       if (strength === "vivid") {
         return {
-          lightBg: "#e7e8ec",
-          lightFg: "#111113",
-          darkBg: "#36373c",
+          lightBg: "#e8e9ed",
+          lightFg: "#111318",
+          darkBg: "#34353a",
           darkFg: "#ffffff",
         };
       }
       return {
-        lightBg: "#efefef",
-        lightFg: "#171717",
-        darkBg: "#2f2f32",
-        darkFg: "#f0f0f2",
+        lightBg: "#f0f0f2",
+        lightFg: "#1a1c1f",
+        darkBg: "#2e2e31",
+        darkFg: "#ececef",
       };
     }
 
@@ -359,22 +357,22 @@ function activate(api) {
     const [r, g, b] = hexToRgb(PRESET_HEX[style] || opts.userBubbleCustomColor);
 
     if (style === "custom" && strength === "vivid") {
-      const darkText = relativeLuminance(r, g, b) > 0.42 ? "#111318" : "#ffffff";
+      const fg = relativeLuminance(r, g, b) > 0.42 ? "#111318" : "#f6fafe";
       return {
         lightBg: `rgb(${r}, ${g}, ${b})`,
-        lightFg: darkText,
+        lightFg: fg,
         darkBg: `rgb(${r}, ${g}, ${b})`,
-        darkFg: darkText,
+        darkFg: fg,
       };
     }
 
     const alphaLight = strength === "subtle" ? 0.09 : strength === "vivid" ? 0.22 : 0.14;
-    const alphaDark = strength === "subtle" ? 0.26 : strength === "vivid" ? 0.56 : 0.40;
+    const mixDark = strength === "subtle" ? 28 : strength === "vivid" ? 60 : 44;
     return {
       lightBg: `rgba(${r}, ${g}, ${b}, ${alphaLight})`,
-      lightFg: "#171717",
-      darkBg: `color-mix(in srgb, rgb(${r}, ${g}, ${b}) ${Math.round(alphaDark * 100)}%, #181818)`,
-      darkFg: "#f5f7fb",
+      lightFg: "#1a1c1f",
+      darkBg: `color-mix(in srgb, rgb(${r}, ${g}, ${b}) ${mixDark}%, #181818)`,
+      darkFg: "#f6fafe",
     };
   }
 
@@ -382,7 +380,7 @@ function activate(api) {
     const parts = [];
     const pal = PALETTES[opts.themePreset] || PALETTES["codex-neutral"];
 
-    // 1. Codex Palette & Surface Hierarchy
+    // 1. Codex 3-Step Surface Elevation & Color System
     if (opts.enablePalette) {
       const renderModeVars = (mode, p) => `
         html[data-cdm-codex-mode="${mode}"],
@@ -390,7 +388,7 @@ function activate(api) {
         html[data-cdm-codex-mode="${mode}"] .cds-dark-scope,
         html[data-cdm-codex-mode="${mode}"] .dframe-root {
           --cds-surface-0: ${p.canvas} !important;
-          --cds-surface-1: ${p.canvas} !important;
+          --cds-surface-1: ${p.card} !important;
           --cds-surface-2: ${p.surface2} !important;
           --cds-surface-3: ${p.surface3} !important;
           --cds-surface-panel: ${p.surface2} !important;
@@ -423,6 +421,7 @@ function activate(api) {
           --cds-on-primary: ${p.primaryFg} !important;
           --cdm-cx-sidebar: ${p.sidebar};
           --cdm-cx-canvas: ${p.canvas};
+          --cdm-cx-card: ${p.card};
           --cdm-cx-seam: ${p.seam};
           --cdm-cx-composer: ${p.composerBg};
           --cdm-cx-composer-border: ${p.composerBorder};
@@ -433,7 +432,6 @@ function activate(api) {
           --cdm-cx-inline-code-bg: ${p.inlineCodeBg};
           --cdm-cx-inline-code-fg: ${p.inlineCodeFg};
           --cdm-cx-code-bg: ${p.codeBg};
-          --cdm-cx-sidebar-active: ${p.sidebarActive};
         }
         html[data-cdm-codex-mode="${mode}"] ::selection {
           background: ${p.selectionBg};
@@ -457,14 +455,14 @@ function activate(api) {
       `);
     }
 
-    // 2. macOS Native PingFang / SF Pro Typography & Borderless Inline Code Chips
+    // 2. Global Codex System Typography & Tight 1.5 Markdown Rhythm (matches 16eb7c61af1d.css)
     if (opts.enableTypography) {
       const isCodex = opts.fontDensity === "codex";
       const proseSize = isCodex ? "14px" : "15px";
-      const proseLead = isCodex ? "1.65" : "1.68";
-      const codeSize = isCodex ? "12.5px" : "13px";
-      const uiSans = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", system-ui, sans-serif';
-      const uiMono = '"SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      const proseLead = isCodex ? "1.5" : "1.58";
+      const codeSize = isCodex ? "12px" : "13px";
+      const uiSans = '-apple-system-body, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", ui-sans-serif, system-ui, sans-serif';
+      const uiMono = 'ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 
       parts.push(`
         html[data-cdm-codex-mode],
@@ -475,6 +473,7 @@ function activate(api) {
           --cds-font-voice: ${uiSans} !important;
           --cds-font-system: ${uiSans} !important;
           --font-anthropic-sans: ${uiSans} !important;
+          --font-anthropic-sans-display: ${uiSans} !important;
           --font-anthropic-serif: ${uiSans} !important;
           --font-claude-response: ${uiSans} !important;
           --font-sans: ${uiSans} !important;
@@ -485,9 +484,26 @@ function activate(api) {
           --cds-font-size-code: ${codeSize} !important;
           --cds-font-wght-body: normal !important;
           --cds-font-wght-regular: normal !important;
+          --cds-font-wght-medium: normal !important;
+          --cds-font-wght-semibold: normal !important;
+          --cds-font-wght-bold: normal !important;
           --cds-font-axis-wght-body: normal !important;
           --cds-font-axis-wght-regular: normal !important;
+          --cds-font-axis-wght-bold: normal !important;
           --_inline-code-kept-line: 0px !important;
+        }
+        /* Apply Codex macOS system font globally (sidebar + header + composer + messages) */
+        html[data-cdm-codex-mode] body,
+        html[data-cdm-codex-mode] .dframe-root,
+        html[data-cdm-codex-mode] .dframe-sidebar,
+        html[data-cdm-codex-mode] .dframe-header,
+        html[data-cdm-codex-mode] [data-cds="ChatComposer"],
+        html[data-cdm-codex-mode] button,
+        html[data-cdm-codex-mode] input,
+        html[data-cdm-codex-mode] textarea {
+          font-family: ${uiSans} !important;
+          font-variation-settings: normal !important;
+          -webkit-font-smoothing: antialiased;
         }
         html[data-cdm-codex-mode] [data-cds="Prose"],
         html[data-cdm-codex-mode] [data-cds="Prose"] p,
@@ -499,10 +515,23 @@ function activate(api) {
           font-family: ${uiSans} !important;
           font-size: ${proseSize} !important;
           line-height: ${proseLead} !important;
+          font-weight: 400;
           font-variation-settings: normal !important;
-          -webkit-font-smoothing: antialiased;
         }
-        html[data-cdm-codex-mode] [data-cds="Prose"] strong,
+        html[data-cdm-codex-mode] [data-cds="Prose"] p {
+          margin-block: 0.45em !important;
+        }
+        html[data-cdm-codex-mode] [data-cds="Prose"] ul,
+        html[data-cdm-codex-mode] [data-cds="Prose"] ol {
+          margin-block: 0.35em !important;
+        }
+        html[data-cdm-codex-mode] [data-cds="Prose"] li {
+          margin-block: 0.18em !important;
+        }
+        html[data-cdm-codex-mode] [data-cds="Prose"] strong {
+          font-weight: 600 !important;
+          font-variation-settings: normal !important;
+        }
         html[data-cdm-codex-mode] [data-cds="Prose"] h1,
         html[data-cdm-codex-mode] [data-cds="Prose"] h2,
         html[data-cdm-codex-mode] [data-cds="Prose"] h3,
@@ -511,18 +540,22 @@ function activate(api) {
           font-variation-settings: normal !important;
           font-weight: 600 !important;
           letter-spacing: -0.01em;
+          margin-top: 1.05em !important;
+          margin-bottom: 0.35em !important;
         }
-        /* Codex signature borderless soft pill inline code */
+        html[data-cdm-codex-mode] [data-cds="Prose"] h2 { font-size: 1.18em !important; }
+        html[data-cdm-codex-mode] [data-cds="Prose"] h3 { font-size: 1.07em !important; }
+        /* Exact Codex InlineCode-Cddi3Y: soft borderless pill */
         html[data-cdm-codex-mode] [data-cds="Prose"] :not(pre) > code,
         html[data-cdm-codex-mode] .cds-user-message-body :not(pre) > code {
           font-family: ${uiMono} !important;
-          font-size: 0.87em !important;
+          font-size: 0.90em !important;
           font-weight: 400 !important;
-          padding: 0.14em 0.46em !important;
+          padding: 1px 6px !important;
           border-radius: 6px !important;
           border: none !important;
           box-shadow: none !important;
-          background-color: var(--cdm-cx-inline-code-bg, rgba(128, 128, 134, 0.16)) !important;
+          background-color: var(--cdm-cx-inline-code-bg, rgba(128, 128, 134, 0.14)) !important;
           color: var(--cdm-cx-inline-code-fg, inherit) !important;
         }
         html[data-cdm-codex-mode] [data-cds="Prose"] a:where(:not([data-cds])) {
@@ -535,7 +568,7 @@ function activate(api) {
       `);
     }
 
-    // 3. Seamless Borderless Chrome (real Codex default) OR Optional Inset Rounded Card
+    // 3. Borderless Seamless Chrome (kills Claude's .dframe-content-inner:before top hairline!)
     if (opts.enableInsetCanvas) {
       if (opts.canvasFrameStyle === "inset-card") {
         parts.push(`
@@ -554,51 +587,81 @@ function activate(api) {
           }
         `);
       } else {
-        // Real Codex Desktop: flat flush edge-to-edge canvas with whisper-quiet vertical seam & borderless top header
         parts.push(`
           html[data-cdm-codex-mode] .dframe-sidebar {
             border-right: 1px solid var(--cdm-cx-seam, var(--cds-border)) !important;
           }
+          html[data-cdm-codex-mode] .dframe-content-inner::before,
           html[data-cdm-codex-mode] .dframe-header,
-          html[data-cdm-codex-mode] [data-cds="PageHeader"] {
+          html[data-cdm-codex-mode] .dframe-header::after,
+          html[data-cdm-codex-mode] [data-cds="PageHeader"],
+          html[data-cdm-codex-mode] [data-pane-strip] {
             border-bottom: none !important;
+            border-block-start: none !important;
+            border-block-end: none !important;
             box-shadow: none !important;
           }
         `);
       }
     }
 
-    // 4. Codex Elevated Rounded Composer (#303030 dark / #fff light) & Blue Circular Send Button
+    // 4. Unified Codex Composer Card (merges composer-card + bottom ChatComposerChin into ONE calm rounded card!)
     if (opts.enableComposer) {
       parts.push(`
         html[data-cdm-codex-mode],
         html[data-cdm-codex-mode] .cds-root {
-          --cds-radius-composer: 22px !important;
+          --cds-radius-composer: 20px !important;
         }
-        html[data-cdm-codex-mode] [data-cds-part="composer-card"],
-        html[data-cdm-codex-mode] [data-testid="messages-compose-card"] {
-          border-radius: 22px !important;
-          border-width: 1px !important;
-          border-style: solid !important;
-          transition: border-color 140ms ease, box-shadow 160ms ease !important;
+        /* When Claude renders both composer-card and ChatComposerChin inside ChatComposer, unify them into ONE Codex card */
+        html[data-cdm-codex-mode="dark"] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) {
+          background-color: var(--cdm-cx-composer, #2b2b2b) !important;
+          border: 1px solid var(--cdm-cx-composer-border, rgba(255, 255, 255, 0.09)) !important;
+          border-radius: 20px !important;
+          padding: 6px 8px 6px 8px !important;
+          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.24) !important;
+          transition: border-color 140ms ease !important;
         }
-        html[data-cdm-codex-mode="light"] [data-cds-part="composer-card"],
-        html[data-cdm-codex-mode="light"] [data-testid="messages-compose-card"] {
+        html[data-cdm-codex-mode="light"] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) {
           background-color: var(--cdm-cx-composer, #ffffff) !important;
-          border-color: var(--cdm-cx-composer-border, rgba(15, 23, 42, 0.12)) !important;
+          border: 1px solid var(--cdm-cx-composer-border, rgba(26, 28, 31, 0.11)) !important;
+          border-radius: 20px !important;
+          padding: 6px 8px 6px 8px !important;
           box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.03) !important;
+          transition: border-color 140ms ease !important;
         }
-        html[data-cdm-codex-mode="dark"] [data-cds-part="composer-card"],
-        html[data-cdm-codex-mode="dark"] [data-testid="messages-compose-card"] {
-          background-color: var(--cdm-cx-composer, #303030) !important;
-          border-color: var(--cdm-cx-composer-border, rgba(255, 255, 255, 0.10)) !important;
-          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.24) !important;
+        html[data-cdm-codex-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]):has([data-cds="ChatComposerEditor"]:focus-within) {
+          border-color: rgba(110, 150, 230, 0.42) !important;
         }
-        html[data-cdm-codex-mode] [data-cds-part="composer-card"]:has([data-cds="ChatComposerEditor"]:focus-within) {
+        html[data-cdm-codex-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds-part="composer-card"],
+        html[data-cdm-codex-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-testid="messages-compose-card"] {
+          background-color: transparent !important;
+          border: none !important;
+          box-shadow: none !important;
           outline: none !important;
-          border-color: rgba(128, 160, 230, 0.42) !important;
+          border-radius: 14px !important;
+          min-height: 44px !important;
         }
-        /* Codex blue circular Send button */
+        html[data-cdm-codex-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] {
+          background: transparent !important;
+          border-top: none !important;
+          padding-top: 2px !important;
+          padding-bottom: 2px !important;
+          font-size: 12px !important;
+        }
+        /* Standalone composer-card fallback (if no Chin present) */
+        html[data-cdm-codex-mode="dark"] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"] {
+          background-color: var(--cdm-cx-composer, #2b2b2b) !important;
+          border: 1px solid var(--cdm-cx-composer-border, rgba(255, 255, 255, 0.09)) !important;
+          border-radius: 20px !important;
+          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22) !important;
+        }
+        html[data-cdm-codex-mode="light"] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"] {
+          background-color: var(--cdm-cx-composer, #ffffff) !important;
+          border: 1px solid var(--cdm-cx-composer-border, rgba(26, 28, 31, 0.11)) !important;
+          border-radius: 20px !important;
+          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04) !important;
+        }
+        /* Codex circular blue Send button */
         html[data-cdm-codex-mode] [data-cds="ChatComposerActions"] button[type="submit"],
         html[data-cdm-codex-mode] [data-cds="ChatComposer"] button[type="submit"],
         html[data-cdm-codex-mode] [data-cds="ChatComposer"] button[data-variant="brand"],
@@ -625,21 +688,26 @@ function activate(api) {
       `);
     }
 
-    // 5. User Message Bubble Layout & Alignment (ONLY via native CDS vars — zero double-box!)
+    // 5. Codex Compact User Bubble Geometry (exact compactMessageBubble-F3pTmK: max 456px, 8px 14px, 18px radius, 1.42 lh)
     if (opts.enableUserBubbleLayout) {
       const isRight = opts.userBubbleAlign === "right";
       parts.push(`
         html[data-cdm-codex-mode] [data-cds="UserMessage"] {
-          --cds-message-bubble-radius: 20px !important;
-          --cds-message-bubble-pad-x: 16px !important;
-          --cds-message-bubble-pad-y: 9px !important;
-          --cds-message-bubble-measure: ${isRight ? "78%" : "100%"} !important;
+          --cds-message-bubble-radius: 18px !important;
+          --cds-message-bubble-pad-x: 14px !important;
+          --cds-message-bubble-pad-y: 8px !important;
+          --cds-message-bubble-measure: ${isRight ? "min(456px, 82%)" : "min(640px, 100%)"} !important;
           align-items: ${isRight ? "flex-end" : "flex-start"} !important;
+        }
+        html[data-cdm-codex-mode] [data-cds="UserMessage"] .cds-user-message-body {
+          font-size: 13.5px !important;
+          line-height: 1.42 !important;
+          letter-spacing: -0.01em;
         }
       `);
     }
 
-    // 6. User Message Bubble Background Color (ONLY sets native --cds-bg-user-message & readable ink — zero double-box!)
+    // 6. User Message Bubble Background Color (exact Codex #173e76 / #e8f3fe default, zero double-box)
     if (opts.enableUserBubbleColor) {
       const ub = resolveUserBubbleColors();
       parts.push(`
@@ -673,7 +741,7 @@ function activate(api) {
           --cds-text-git-added: #008635 !important;
           --cds-file-diff-added: #008635 !important;
           --cds-bg-git-added: rgba(0, 162, 64, 0.10) !important;
-          --cds-border-git-added: rgba(0, 162, 64, 0.25) !important;
+          --cds-border-git-added: rgba(0, 162, 64, 0.24) !important;
           --cds-text-git-removed: #ba2623 !important;
           --cds-file-diff-removed: #ba2623 !important;
           --cds-bg-git-removed: rgba(224, 46, 42, 0.10) !important;
@@ -684,11 +752,11 @@ function activate(api) {
           --cds-text-git-added: #40c977 !important;
           --cds-file-diff-added: #40c977 !important;
           --cds-bg-git-added: rgba(4, 184, 76, 0.13) !important;
-          --cds-border-git-added: rgba(64, 201, 119, 0.26) !important;
+          --cds-border-git-added: rgba(64, 201, 119, 0.24) !important;
           --cds-text-git-removed: #ff6764 !important;
           --cds-file-diff-removed: #ff6764 !important;
           --cds-bg-git-removed: rgba(250, 66, 62, 0.14) !important;
-          --cds-border-git-removed: rgba(255, 103, 100, 0.26) !important;
+          --cds-border-git-removed: rgba(255, 103, 100, 0.24) !important;
         }
         html[data-cdm-codex-mode] [data-cds="TurnStatus"],
         html[data-cdm-codex-mode] [data-cds="TurnStatusStep"] {
@@ -705,13 +773,12 @@ function activate(api) {
         }
         html[data-cdm-codex-mode] [data-cds="Prose"] pre {
           background-color: var(--cdm-cx-code-bg, var(--cds-surface-0)) !important;
-          font-size: 12.5px !important;
-          line-height: 1.55 !important;
+          font-size: 12px !important;
+          line-height: 1.5 !important;
         }
-        /* Codex clean horizontal-only table dividers */
         html[data-cdm-codex-mode] [data-cds="Prose"] table {
           border-collapse: collapse !important;
-          font-size: 13.5px !important;
+          font-size: 13px !important;
           width: 100%;
         }
         html[data-cdm-codex-mode] [data-cds="Prose"] th,
@@ -734,7 +801,7 @@ function activate(api) {
       `);
     }
 
-    // 8. Compact Sidebar Density (explicitly preserves Color Tabs & Session Status Glow styling)
+    // 8. Compact Sidebar Density (matches Codex --height-token-nav-row: 30px; preserves Color Tabs & Status Glow)
     if (opts.enableCompactSidebar) {
       parts.push(`
         html[data-cdm-codex-mode] .dframe-sidebar {
@@ -755,9 +822,9 @@ function activate(api) {
       `);
     }
 
-    // 9. Centered Readable Chat Column Width (Codex 800px / 920px / 1080px)
+    // 9. Centered Readable Chat Column Width (Codex 48rem = 768px default)
     if (opts.enableChatWidth) {
-      const maxW = `${Math.max(680, Math.min(1280, opts.chatMaxWidth))}px`;
+      const maxW = `${Math.max(600, Math.min(1280, opts.chatMaxWidth))}px`;
       parts.push(`
         html[data-cdm-codex-mode] [role="feed"] > [data-transcript-row],
         html[data-cdm-codex-mode] [role="feed"] > [data-reply-scope],
@@ -784,14 +851,14 @@ function activate(api) {
           background: transparent;
         }
         html[data-cdm-codex-mode="light"] ::-webkit-scrollbar-thumb {
-          background: rgba(15, 23, 42, 0.14);
+          background: rgba(26, 28, 31, 0.14);
           border-radius: 9999px;
         }
         html[data-cdm-codex-mode="light"] ::-webkit-scrollbar-thumb:hover {
-          background: rgba(15, 23, 42, 0.28);
+          background: rgba(26, 28, 31, 0.28);
         }
         html[data-cdm-codex-mode="dark"] ::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.15);
+          background: rgba(255, 255, 255, 0.14);
           border-radius: 9999px;
         }
         html[data-cdm-codex-mode="dark"] ::-webkit-scrollbar-thumb:hover {
@@ -810,7 +877,6 @@ function activate(api) {
     return parts.join("\n");
   }
 
-  // ---- Effective light/dark mode sync ----
   function detectMode() {
     const candidates = [
       document.querySelector(".cds-root[data-mode]"),
@@ -863,7 +929,7 @@ function activate(api) {
     const cdsRoot = document.querySelector(".cds-root");
     const cdsStyle = cdsRoot ? getComputedStyle(cdsRoot) : rootStyle;
     const userMsg = document.querySelector('[data-cds="UserMessage"]');
-    const composer = document.querySelector('[data-cds-part="composer-card"], [data-testid="messages-compose-card"]');
+    const composer = document.querySelector('[data-cds="ChatComposer"]');
     return {
       version: api.version,
       mode: currentMode,
@@ -871,6 +937,8 @@ function activate(api) {
       computed: {
         sidebarBg: cdsStyle.getPropertyValue("--df-sidebar-bg").trim(),
         canvasBg: cdsStyle.getPropertyValue("--cds-page-bg").trim(),
+        cardBg: cdsStyle.getPropertyValue("--cds-surface-1").trim(),
+        textPrimary: cdsStyle.getPropertyValue("--cds-text-primary").trim(),
         userBubbleVar: userMsg ? getComputedStyle(userMsg).getPropertyValue("--cds-bg-user-message").trim() : null,
         composerBg: composer ? getComputedStyle(composer).backgroundColor : null,
         composerRadius: composer ? getComputedStyle(composer).borderRadius : null,
@@ -878,7 +946,8 @@ function activate(api) {
       },
       domCounts: {
         userMessages: document.querySelectorAll('[data-cds="UserMessage"]').length,
-        composers: document.querySelectorAll('[data-cds-part="composer-card"], [data-testid="messages-compose-card"]').length,
+        composers: document.querySelectorAll('[data-cds="ChatComposer"]').length,
+        chins: document.querySelectorAll('[data-cds="ChatComposerChin"]').length,
         turnSteps: document.querySelectorAll('[data-cds="TurnStatusStep"]').length,
         fileDiffs: document.querySelectorAll('[data-cds="FileDiff"]').length,
         sidebarRows: document.querySelectorAll('[data-row-key^="code:"]').length,
