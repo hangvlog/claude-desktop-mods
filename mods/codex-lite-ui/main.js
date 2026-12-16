@@ -187,12 +187,14 @@ function activate(api) {
       `);
 
       if (opts.composerUnifyChin) {
+        const mergeActionsIntoChin = opts.composerTwoRow;
         parts.push(`
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) {
+            position: relative !important;
             background-color: var(--cds-surface-2, var(--cds-surface-popover)) !important;
             border: 1px solid var(--cds-border) !important;
             border-radius: ${r} !important;
-            padding: 8px 10px 6px 10px !important;
+            padding: ${mergeActionsIntoChin ? "10px 12px 8px 12px" : "8px 10px 6px 10px"} !important;
             box-shadow: var(--cds-shadow-sm) !important;
             transition: border-color 140ms ease !important;
           }
@@ -205,16 +207,23 @@ function activate(api) {
             border: none !important;
             box-shadow: none !important;
             outline: none !important;
-            padding-bottom: 2px !important;
             border-radius: calc(${r} - 6px) !important;
+            ${mergeActionsIntoChin ? "position: static !important; overflow: visible !important; padding: 0 !important;" : "padding-bottom: 2px !important;"}
           }
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] {
             background: transparent !important;
-            border-top: 1px solid color-mix(in srgb, var(--cds-border) 55%, transparent) !important;
-            margin-top: 2px !important;
-            padding-top: 5px !important;
-            padding-bottom: 1px !important;
+            border-top: 1px solid color-mix(in srgb, var(--cds-border) 45%, transparent) !important;
+            margin-top: ${mergeActionsIntoChin ? "6px" : "2px"} !important;
+            padding-top: ${mergeActionsIntoChin ? "6px" : "5px"} !important;
+            padding-bottom: ${mergeActionsIntoChin ? "0px" : "1px"} !important;
+            ${mergeActionsIntoChin ? "min-height: 32px !important; display: flex !important; align-items: center !important; padding-left: 38px !important; padding-right: 42px !important;" : ""}
           }
+          ${mergeActionsIntoChin ? `
+          html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] > div {
+            width: 100% !important;
+            min-width: 0 !important;
+          }
+          ` : ""}
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"],
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-testid="messages-compose-card"] {
             border-radius: ${r} !important;
@@ -231,20 +240,68 @@ function activate(api) {
 
       if (opts.composerTwoRow) {
         const minH = `${opts.composerEditorMinHeightPx}px`;
-        parts.push(`
-          /* Codex-style 2-tier composer: full-width ~2-line text canvas on top,
-             + and Send actions anchored cleanly on the bottom action row underneath */
-          html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
-            --cmp-lead-w: 0px !important;
-            padding-inline-start: 4px !important;
-            padding-inline-end: 4px !important;
-            padding-top: 2px !important;
-            padding-bottom: calc(var(--cds-h-control, 32px) + 2px) !important;
-          }
-          html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
-            min-height: ${minH} !important;
-          }
-        `);
+        if (opts.composerUnifyChin) {
+          parts.push(`
+            /* Active sessions with ChatComposerChin: collapse + and Send directly into
+               the bottom chin toolbar row (true 2-row Codex composer, zero empty middle row) */
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
+              position: static !important;
+              overflow: visible !important;
+              --cmp-lead-w: 0px !important;
+              --cmp-trail-w: 0px !important;
+              padding: 0 !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds-part="composer-card"] [style*="--cmp-lead-w"] > div:first-child {
+              padding-inline-start: 2px !important;
+              padding-inline-end: 2px !important;
+              padding-bottom: 0 !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerActions"] {
+              display: contents !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerActions"] > :first-child:not([data-cds-part="actions-trailing"]) {
+              position: absolute !important;
+              left: 10px !important;
+              bottom: 8px !important;
+              z-index: 3 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerActions"] > [data-cds-part="actions-trailing"] {
+              position: absolute !important;
+              right: 10px !important;
+              bottom: 8px !important;
+              z-index: 3 !important;
+              margin: 0 !important;
+              padding: 0 !important;
+            }
+            /* Landing / Chin-less composer fallback: keep 2-row layout inside composer-card */
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
+              --cmp-lead-w: 0px !important;
+              padding-inline-start: 4px !important;
+              padding-inline-end: 4px !important;
+              padding-top: 2px !important;
+              padding-bottom: calc(var(--cds-h-control, 32px) + 2px) !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
+              min-height: ${minH} !important;
+            }
+          `);
+        } else {
+          parts.push(`
+            /* Standalone composer-card 2-tier layout */
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
+              --cmp-lead-w: 0px !important;
+              padding-inline-start: 4px !important;
+              padding-inline-end: 4px !important;
+              padding-top: 2px !important;
+              padding-bottom: calc(var(--cds-h-control, 32px) + 2px) !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
+              min-height: ${minH} !important;
+            }
+          `);
+        }
       }
 
       if (opts.composerBottomOffsetPx > 0) {
