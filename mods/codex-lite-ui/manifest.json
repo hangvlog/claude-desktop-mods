@@ -1,0 +1,139 @@
+{
+  "id": "codex-lite-ui",
+  "name": "Codex 部分风格",
+  "version": "1.0.0",
+  "description": "保留 Claude 桌面端原生配色、字体与界面质感，仅轻量引入三项可独立开关的 Codex 局部体验：① Codex 风格用户消息气泡（形态、对齐与背景色自定义）；② 输入框圆角与一体化卡片形态；③ 主对话区与输入框整体左移，为右侧留出清爽空间（适配右侧消息导航等浮窗）。",
+  "author": "imfangs",
+  "icon": { "symbol": "slider.horizontal.3", "color": "#3C66BF" },
+  "main": "main.js",
+  "touches": ["main"],
+  "settings": [
+    {
+      "key": "enableUserBubble",
+      "type": "toggle",
+      "label": "1. Codex 用户消息气泡形态",
+      "description": "采用 Codex 精炼单层胶囊气泡（最大宽 456px、18px 圆角、紧致内边距），不改动助手回复与全局字体。",
+      "default": true
+    },
+    {
+      "key": "userBubbleAlign",
+      "type": "choice",
+      "label": "用户气泡对齐方式",
+      "description": "仅在开启「Codex 用户消息气泡形态」时生效。",
+      "options": [
+        { "value": "right", "label": "右对齐（Codex 原版风格）" },
+        { "value": "left", "label": "左对齐" }
+      ],
+      "default": "right"
+    },
+    {
+      "key": "enableUserBubbleColor",
+      "type": "toggle",
+      "label": "2. 用户消息气泡背景色",
+      "description": "独立控制用户消息气泡底色与文字清晰度；默认 Codex 原版深蓝（暗 #173e76 / 亮 #e8f3fe）。",
+      "default": true
+    },
+    {
+      "key": "userBubbleColorStyle",
+      "type": "choice",
+      "label": "用户气泡配色方案",
+      "description": "选择预设底色，或切到「自定义颜色」使用下方色盘；均自动适配亮/暗模式。",
+      "options": [
+        { "value": "codex-blue", "label": "Codex 原版深蓝（暗 #173e76 / 亮 #e8f3fe）" },
+        { "value": "codex-neutral", "label": "中性灰（暗 #2f2f33 / 亮 #efefef）" },
+        { "value": "soft-slate", "label": "冷雾蓝灰" },
+        { "value": "soft-mint", "label": "清新薄荷绿" },
+        { "value": "soft-lavender", "label": "柔雾薰衣草" },
+        { "value": "custom", "label": "自定义颜色（使用下方色盘）" }
+      ],
+      "default": "codex-blue"
+    },
+    {
+      "key": "userBubbleCustomColor",
+      "type": "color",
+      "label": "自定义用户气泡底色",
+      "description": "当上方选「自定义颜色」时生效；自动按亮/暗模式调和底色与文字对比度。",
+      "presets": ["#173E76", "#3C66BF", "#64748B", "#10B981", "#8B5CF6", "#EC4899"],
+      "default": "#173E76"
+    },
+    {
+      "key": "userBubbleColorStrength",
+      "type": "choice",
+      "label": "用户气泡底色浓淡",
+      "description": "调整用户消息气泡背景色的饱满度。",
+      "options": [
+        { "value": "subtle", "label": "轻柔偏淡" },
+        { "value": "medium", "label": "Codex 适中（推荐）" },
+        { "value": "vivid", "label": "饱满鲜明" }
+      ],
+      "default": "medium"
+    },
+    {
+      "key": "enableComposerStyle",
+      "type": "toggle",
+      "label": "3. 输入框圆角风格",
+      "description": "保留 Claude 原生底色，仅将底部输入框调为更圆润的 Codex 风格圆角。",
+      "default": true
+    },
+    {
+      "key": "composerRadius",
+      "type": "number",
+      "label": "输入框圆角大小 (px)",
+      "description": "默认 22px（Codex 胶囊圆角）；范围 8–28px。",
+      "min": 8,
+      "max": 28,
+      "default": 22
+    },
+    {
+      "key": "composerUnifyChin",
+      "type": "toggle",
+      "label": "输入框与底部工具条融合为一张圆角卡",
+      "description": "使用 Claude 原生卡片表面色，将输入区和下方分支/模型栏包在同一张圆角卡片内；关闭则仅调整原输入框圆角。",
+      "default": true
+    },
+    {
+      "key": "composerBlueSend",
+      "type": "toggle",
+      "label": "发送按钮改为 Codex 蓝色圆形",
+      "description": "仅改变发送按钮形状与蓝色底色，不影响其他按钮。",
+      "default": true
+    },
+    {
+      "key": "enableShiftLeft",
+      "type": "toggle",
+      "label": "4. 主对话区域左移（右侧留白）",
+      "description": "将主对话消息流与底部输入框同步向左偏移，在窗口右侧留出干净空白区域；窄窗或分屏时自动回退防挤压。",
+      "default": true
+    },
+    {
+      "key": "shiftMode",
+      "type": "choice",
+      "label": "左移对齐方式",
+      "description": "「右侧预留空间」在左移的同时仍保持舒展均衡；「靠左对齐」则将右侧空间最大限度空出。",
+      "options": [
+        { "value": "reserve-right", "label": "右侧预留空间（推荐，均衡留白）" },
+        { "value": "align-left", "label": "靠左对齐（右侧最大留空）" }
+      ],
+      "default": "reserve-right"
+    },
+    {
+      "key": "rightReservePx",
+      "type": "number",
+      "label": "右侧预留宽度 (px)",
+      "description": "「右侧预留空间」模式下为右侧空出的宽度（默认 280px，刚好避让右侧消息导航面板）。",
+      "min": 80,
+      "max": 520,
+      "default": 280
+    },
+    {
+      "key": "leftOffsetPx",
+      "type": "number",
+      "label": "靠左对齐时的左侧留白 (px)",
+      "description": "「靠左对齐」模式下对话区距离左边缘的间距（默认 40px）。",
+      "min": 16,
+      "max": 160,
+      "default": 40
+    }
+  ],
+  "testedOn": "Claude 5.1231"
+}
