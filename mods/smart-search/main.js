@@ -129,13 +129,26 @@ function activate(api) {
 
   // ---- Styles ----
   api.css(`
-    /* Hide Claude's native sidebar default search buttons (React-safe: CSS only, no DOM removal) */
+    /* Hide Claude's native sidebar default search rows & buttons (React-safe: CSS only, collapses outer ul/row height) */
     html[data-ss-hide-native-search="1"] .dframe-sidebar [data-action="search"],
     html[data-ss-hide-native-search="1"] aside [data-action="search"],
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-row]:has([data-action="search"]),
+    html[data-ss-hide-native-search="1"] aside [data-row]:has([data-action="search"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar .sb-row-lines:has([data-action="search"]),
+    html[data-ss-hide-native-search="1"] aside .sb-row-lines:has([data-action="search"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar ul[data-look]:has(> [data-row] [data-action="search"]),
+    html[data-ss-hide-native-search="1"] aside ul[data-look]:has(> [data-row] [data-action="search"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-row]:has([data-ss-hidden-native="1"]),
+    html[data-ss-hide-native-search="1"] aside [data-row]:has([data-ss-hidden-native="1"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar .sb-row-lines:has([data-ss-hidden-native="1"]),
+    html[data-ss-hide-native-search="1"] aside .sb-row-lines:has([data-ss-hidden-native="1"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar ul[data-look]:has(> [data-row][data-ss-hidden-native="1"]),
+    html[data-ss-hide-native-search="1"] aside ul[data-look]:has(> [data-row][data-ss-hidden-native="1"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar .min-w-0.flex-1:has([data-action="search"]),
     html[data-ss-hide-native-search="1"] .dframe-sidebar [data-testid="sidebar-search-button"],
     html[data-ss-hide-native-search="1"] aside [data-testid="sidebar-search-button"],
     html[data-ss-hide-native-search="1"] .dframe-sidebar [data-nav-item="search"],
-    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-tab-section]:has(> [data-action="search"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-tab-section]:has([data-action="search"]),
     html[data-ss-hide-native-search="1"] .dframe-sidebar [data-ss-hidden-native="1"],
     html[data-ss-hide-native-search="1"] aside [data-ss-hidden-native="1"] {
       display: none !important;
@@ -4109,6 +4122,34 @@ function activate(api) {
     "搜索", "搜索会话", "搜索对话", "搜索或开始会话",
   ]);
 
+  function promoteToNativeSearchContainer(el) {
+    if (!el) return el;
+    // Promote inner <button data-row-main-button data-action="search"> up to its outer row box
+    // (Fj: <ul data-look><li data-row class="sb-row-lines">) so full row height & flex gap collapse.
+    const rowBox = el.closest("[data-row], .sb-row-lines");
+    let target = el;
+    if (
+      rowBox
+      && !rowBox.hasAttribute("data-row-key")
+      && !rowBox.querySelector("[data-ss-entry]")
+    ) {
+      target = rowBox;
+    }
+    // Walk up single-child dedicated shells (ul[data-look], .min-w-0.flex-1, [data-tab-section])
+    for (let hop = 0; hop < 3; hop++) {
+      const parent = target.parentElement;
+      if (!parent || parent.children.length !== 1) break;
+      if (parent.matches(".dframe-sidebar, .dframe-sidebar-body, .dframe-nav-scroll, aside, nav")) break;
+      const cls = typeof parent.className === "string" ? parent.className : "";
+      const isRowShell = (parent.tagName === "UL" && parent.hasAttribute("data-look"))
+        || parent.hasAttribute("data-tab-section")
+        || cls.includes("min-w-0");
+      if (!isRowShell) break;
+      target = parent;
+    }
+    return target;
+  }
+
   function findNativeSidebarSearchElements() {
     const found = new Set();
     const roots = document.querySelectorAll(".dframe-sidebar, aside");
@@ -4117,7 +4158,9 @@ function activate(api) {
       for (const el of root.querySelectorAll(
         '[data-action="search"], [data-testid="sidebar-search-button"], [data-nav-item="search"]'
       )) {
-        if (!el.closest("[data-ss-entry], [data-ss-root]")) found.add(el);
+        if (!el.closest("[data-ss-entry], [data-ss-root]")) {
+          found.add(promoteToNativeSearchContainer(el));
+        }
       }
       for (const el of root.querySelectorAll('button, [role="button"], a')) {
         if (el.closest("[data-ss-entry], [data-ss-root], [data-row-key^=\"code:\"], [data-row-key^=\"scheduled-task:\"]")) {
@@ -4125,12 +4168,12 @@ function activate(api) {
         }
         const keyShortcuts = (el.getAttribute("aria-keyshortcuts") || "").toLowerCase();
         if (keyShortcuts && /\b(meta|control)\+(shift\+)?k\b/.test(keyShortcuts)) {
-          found.add(el);
+          found.add(promoteToNativeSearchContainer(el));
           continue;
         }
         const ariaLabel = (el.getAttribute("aria-label") || "").trim().toLowerCase();
         if (ariaLabel && NATIVE_SEARCH_LABELS.has(ariaLabel)) {
-          found.add(el);
+          found.add(promoteToNativeSearchContainer(el));
         }
       }
     }
