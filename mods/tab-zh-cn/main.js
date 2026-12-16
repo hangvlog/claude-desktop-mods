@@ -64,7 +64,10 @@ function activate(api) {
       const attr = SKIP_ATTRS[i];
       if (allowTranscriptChrome && (attr === "data-transcript-row" || attr === "data-pane-body")) continue;
       if (attr === "data-group-name") {
-        if (el.hasAttribute(attr) && !SYSTEM_GROUP_NAMES.has((el.getAttribute(attr) || "").trim())) return true;
+        if (el.hasAttribute(attr)) {
+          const gText = (el.getAttribute(attr) || el.textContent || "").trim();
+          if (!SYSTEM_GROUP_NAMES.has(gText)) return true;
+        }
         continue;
       }
       if (el.hasAttribute(attr)) return true;
@@ -143,10 +146,10 @@ function activate(api) {
   ];
   // Surgical narrow selectors for collapsed tool-call summaries (never scans prose/code!)
   const TOOL_SUMMARY_SELECTOR = [
-    '[data-cds="TurnStatus"] [data-cds-row-toggle]',
-    '[data-cds="TurnStatusStep"] [data-cds-row-toggle]',
+    '[data-cds="TurnStatus"] > [data-cds-row]',
+    '[data-cds="TurnStatusStep"] > [data-cds-row]',
+    '[data-cds="TurnStatus"] [data-cds-row]',
     '[data-cds="TurnStatus"] button',
-    '[data-autoscroll-container] button[aria-expanded]',
   ].join(", ");
 
   const SCOPE_ROOT_GROUPS = {
