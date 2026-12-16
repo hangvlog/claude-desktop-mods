@@ -214,6 +214,9 @@ function activate(api) {
             background: transparent !important;
             border-top: 1px solid color-mix(in srgb, var(--cds-border) 45%, transparent) !important;
             margin-top: ${mergeActionsIntoChin ? "6px" : "2px"} !important;
+            margin-bottom: 0 !important;
+            margin-inline: 0 !important;
+            clip-path: none !important;
             padding: ${mergeActionsIntoChin ? "6px 38px 6px 34px" : "5px 0px 1px 0px"} !important;
             box-sizing: border-box !important;
             ${mergeActionsIntoChin ? "min-height: 44px !important; display: flex !important; align-items: center !important;" : ""}
