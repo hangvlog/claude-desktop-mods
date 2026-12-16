@@ -20,7 +20,7 @@ function activate(api) {
     composerRadius: Math.max(8, Math.min(28, Number(s.composerRadius) || 22)),
     composerBottomOffsetPx: Math.max(0, Math.min(64, s.composerBottomOffsetPx !== undefined ? Number(s.composerBottomOffsetPx) : 18)),
     composerTwoRow: s.composerTwoRow !== false,
-    composerEditorMinHeightPx: Math.max(36, Math.min(140, Number(s.composerEditorMinHeightPx) || 52)),
+    composerEditorMinHeightPx: Math.max(36, Math.min(140, Number(s.composerEditorMinHeightPx) || 48)),
     composerUnifyChin: s.composerUnifyChin !== false,
     composerBlueSend: s.composerBlueSend !== false,
     enableShiftLeft: s.enableShiftLeft !== false,
@@ -205,14 +205,15 @@ function activate(api) {
             border: none !important;
             box-shadow: none !important;
             outline: none !important;
+            padding-bottom: 2px !important;
             border-radius: calc(${r} - 6px) !important;
           }
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:has([data-cds="ChatComposerChin"]) [data-cds="ChatComposerChin"] {
             background: transparent !important;
             border-top: 1px solid color-mix(in srgb, var(--cds-border) 55%, transparent) !important;
-            margin-top: 6px !important;
-            padding-top: 6px !important;
-            padding-bottom: 2px !important;
+            margin-top: 2px !important;
+            padding-top: 5px !important;
+            padding-bottom: 1px !important;
           }
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"],
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-testid="messages-compose-card"] {
@@ -237,7 +238,7 @@ function activate(api) {
             padding-inline-start: 4px !important;
             padding-inline-end: 4px !important;
             padding-top: 2px !important;
-            padding-bottom: calc(var(--cds-h-control, 32px) + 6px) !important;
+            padding-bottom: calc(var(--cds-h-control, 32px) + 2px) !important;
           }
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
             min-height: ${minH} !important;
@@ -248,7 +249,7 @@ function activate(api) {
       if (opts.composerBottomOffsetPx > 0) {
         const lift = `${opts.composerBottomOffsetPx}px`;
         parts.push(`
-          html[data-cdm-cxl-mode] [data-epitaxy-chat-column] {
+          html[data-cdm-cxl-mode] [data-epitaxy-chat-column]:not(:has([data-code-composer-column="landing"])) {
             padding-bottom: ${lift} !important;
           }
           html[data-cdm-cxl-mode] [data-claude-chat-column] [data-composer-card-holder] {
@@ -290,22 +291,28 @@ function activate(api) {
     }
 
     // 4. Shift Main Conversation & Composer Left Together + Adjustable Column Width
-    // CRITICAL: Never add padding-right to [data-autoscroll-container] or its ancestors,
-    // otherwise the native vertical scrollbar gets pulled away from the window's right edge!
-    // Instead, keep the scroll container 100% full-width (scrollbar stays pinned at right: 0)
-    // and shift ONLY the inner content column and [data-epitaxy-chat-column] in lockstep.
+    // CRITICAL:
+    //  a) Never add padding-right to [data-autoscroll-container] or its ancestors,
+    //     otherwise the native vertical scrollbar gets pulled away from the window's right edge!
+    //  b) Never shift or widen the New Session landing page ([data-code-composer-column="landing"],
+    //     [data-start-screen-slot], [data-quiet-greeting]), so "What's up next?" and its centered
+    //     composer stay cleanly aligned in the center of the page!
     if (opts.enableShiftLeft) {
       const colW = `${opts.chatMaxWidthPx}px`;
+      const activeRegionSel = `[data-epitaxy-transcript-region]:not(:has([data-start-screen-slot], [data-quiet-greeting]))`;
+      const activeComposerColSel = `[data-epitaxy-chat-column]:not(:has([data-code-composer-column="landing"]))`;
 
       parts.push(`
         @media (min-width: 960px) {
-          html[data-cdm-cxl-mode],
-          html[data-cdm-cxl-mode] .cds-root,
-          html[data-cdm-cxl-mode] [data-transcript-width] {
+          html[data-cdm-cxl-mode] ${activeRegionSel},
+          html[data-cdm-cxl-mode] ${activeRegionSel} [data-transcript-width],
+          html[data-cdm-cxl-mode] ${activeComposerColSel},
+          html[data-cdm-cxl-mode] [data-claude-chat-column] {
             --transcript-measure: ${colW} !important;
           }
-          html[data-cdm-cxl-mode] .dframe-pane-host[data-split],
-          html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-transcript-width] {
+          html[data-cdm-cxl-mode] .dframe-pane-host[data-split] ${activeRegionSel},
+          html[data-cdm-cxl-mode] .dframe-pane-host[data-split] ${activeRegionSel} [data-transcript-width],
+          html[data-cdm-cxl-mode] .dframe-pane-host[data-split] ${activeComposerColSel} {
             --transcript-measure: 768px !important;
           }
         }
@@ -319,12 +326,12 @@ function activate(api) {
               --cdm-cxl-reserve: clamp(0px, calc(100vw - 880px), ${reservePx}px);
             }
             /* Shift transcript INSIDE [data-autoscroll-container] so scrollbar stays at right edge */
-            html[data-cdm-cxl-mode] [data-epitaxy-transcript-region] [data-autoscroll-container] > div {
+            html[data-cdm-cxl-mode] ${activeRegionSel} [data-autoscroll-container] > div {
               padding-right: var(--cdm-cxl-reserve) !important;
               box-sizing: border-box !important;
             }
             /* Shift composer [data-epitaxy-chat-column] with the exact same left margin & width */
-            html[data-cdm-cxl-mode] [data-epitaxy-chat-column] {
+            html[data-cdm-cxl-mode] ${activeComposerColSel} {
               --cdm-cxl-avail: calc(100% - var(--cdm-cxl-reserve));
               --cdm-cxl-col-target: calc(var(--max-content-width, var(--transcript-measure, ${colW})) + var(--chat-column-gutter-start, 32px) + var(--chat-column-gutter-end, 32px));
               max-width: min(var(--cdm-cxl-avail), var(--cdm-cxl-col-target)) !important;
@@ -348,17 +355,17 @@ function activate(api) {
         parts.push(`
           @media (min-width: 960px) {
             /* Transcript canvas INSIDE [data-autoscroll-container]: scrollbar stays at right: 0! */
-            html[data-cdm-cxl-mode] [data-epitaxy-transcript-region] [data-autoscroll-container] > div {
+            html[data-cdm-cxl-mode] ${activeRegionSel} [data-autoscroll-container] > div {
               padding-left: ${leftPx} !important;
               box-sizing: border-box !important;
             }
             /* Zero out mx-auto centering on transcript column wrappers so nested ones never double-indent */
-            html[data-cdm-cxl-mode] [data-epitaxy-transcript-region] [data-autoscroll-container] > div .mx-auto:not([data-cds="Prose"] *):not([data-cds="UserMessage"] *) {
+            html[data-cdm-cxl-mode] ${activeRegionSel} [data-autoscroll-container] > div .mx-auto:not([data-cds="Prose"] *):not([data-cds="UserMessage"] *) {
               margin-left: 0 !important;
               margin-right: auto !important;
             }
             /* Bottom composer column: exact same left offset and exact same max-width as transcript */
-            html[data-cdm-cxl-mode] [data-epitaxy-chat-column] {
+            html[data-cdm-cxl-mode] ${activeComposerColSel} {
               margin-left: ${leftPx} !important;
               margin-right: auto !important;
               max-width: min(
@@ -376,12 +383,12 @@ function activate(api) {
               margin-right: auto !important;
             }
             /* Split pane safety: restore centered layout when side-by-side panes are open */
-            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-epitaxy-transcript-region] [data-autoscroll-container] > div,
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] ${activeRegionSel} [data-autoscroll-container] > div,
             html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-claude-chat-column] [data-autoscroll-container] > div {
               padding-left: 0px !important;
             }
-            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-epitaxy-transcript-region] [data-autoscroll-container] > div .mx-auto:not([data-cds="Prose"] *):not([data-cds="UserMessage"] *),
-            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] [data-epitaxy-chat-column] {
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] ${activeRegionSel} [data-autoscroll-container] > div .mx-auto:not([data-cds="Prose"] *):not([data-cds="UserMessage"] *),
+            html[data-cdm-cxl-mode] .dframe-pane-host[data-split] ${activeComposerColSel} {
               margin-left: auto !important;
               margin-right: auto !important;
             }
