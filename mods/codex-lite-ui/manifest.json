@@ -1,7 +1,7 @@
 {
   "id": "codex-lite-ui",
   "name": "Codex 部分风格",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "保留 Claude 桌面端原生配色、字体与界面质感，仅轻量引入三项可独立开关的 Codex 局部体验：① Codex 风格用户消息气泡（形态、对齐与背景色自定义）；② 输入框圆角与一体化卡片形态；③ 主对话区与输入框整体左移，为右侧留出清爽空间（适配右侧消息导航等浮窗）。",
   "author": "imfangs",
   "icon": { "symbol": "slider.horizontal.3", "color": "#3C66BF" },

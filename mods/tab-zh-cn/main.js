@@ -9,7 +9,7 @@
 //   4. Frame-budgeted (<= 4.5ms), debounced (>= 120ms), loop-free (runtime.js ignores characterData).
 //   5. Automatic 3-error circuit breaker: restores every modified Text node cleanly via WeakMap and stops.
 function activate(api) {
-  const SCOPE = api.settings.scope ?? "tabs-and-sidebar";
+  const SCOPE = api.settings.scope ?? "full-chrome";
   const DISPLAY_MODE = api.settings.displayMode ?? "zh";
   const SHOW_TOOLTIP = api.settings.showOriginalTooltip !== false;
 
@@ -22,7 +22,6 @@ function activate(api) {
   const SKIP_TAGS = new Set(["PRE", "CODE", "KBD", "SAMP", "TEXTAREA", "INPUT", "SELECT", "SVG", "SCRIPT", "STYLE", "NOSCRIPT"]);
   const SKIP_ATTRS = [
     "data-transcript-row",
-    "data-row-main-button",
     "data-group-name",
     "data-pane-body",
     "data-rs-panel",
@@ -42,7 +41,13 @@ function activate(api) {
       if (el.hasAttribute(SKIP_ATTRS[i])) return true;
     }
     const rk = el.getAttribute("data-row-key");
-    if (rk && (rk.startsWith("code:") || rk.startsWith("scheduled-task:"))) return true;
+    if (rk && (
+      rk.startsWith("code:")
+      || rk.startsWith("scheduled-task:")
+      || rk.startsWith("chat:")
+      || rk.startsWith("session:")
+      || rk.startsWith("group:")
+    )) return true;
     const tid = el.getAttribute("data-testid");
     if (tid === "assistant-message" || tid === "user-message") return true;
     const cls = typeof el.className === "string" ? el.className : "";
@@ -84,14 +89,20 @@ function activate(api) {
     "[data-select-domain]",
     '[data-row-key^="label:"]',
     "[data-sidebar-group-label]",
+    '[data-cds="ChatComposerChin"]',
+    "[data-start-screen-slot]",
   ];
   const MENU_SELECTORS = [
     '[role="menubar"]',
     '[role="menu"]',
     '[role="menuitem"]',
+    '[role="menuitemcheckbox"]',
+    '[role="menuitemradio"]',
     '[role="toolbar"]',
     '[role="dialog"]',
     '[role="listbox"]',
+    '[role="option"]',
+    "[data-radix-popper-content-wrapper]",
   ];
 
   const SCOPE_ROOT_GROUPS = {
@@ -100,7 +111,7 @@ function activate(api) {
     "full-chrome": [TAB_SELECTORS.join(", "), SIDEBAR_SELECTORS.join(", "), MENU_SELECTORS.join(", ")],
   };
 
-  const ROOT_GROUPS = SCOPE_ROOT_GROUPS[SCOPE] || SCOPE_ROOT_GROUPS["tabs-and-sidebar"];
+  const ROOT_GROUPS = SCOPE_ROOT_GROUPS[SCOPE] || SCOPE_ROOT_GROUPS["full-chrome"];
 
   // Exact-match UI chrome dictionary (keyed by trimmed English text).
   const EXACT_DICT = {
@@ -255,6 +266,45 @@ function activate(api) {
     "Retry": "重试",
     "Resume": "继续",
     "Pause": "暂停",
+
+    // Composer chin, permissions, landing screen & dropdown menus
+    "Bypass permissions": "跳过权限",
+    "Accept edits": "自动接受编辑",
+    "Ask permissions": "询问权限",
+    "Default permissions": "默认权限",
+    "Plan mode": "规划模式",
+    "Auto mode": "自动模式",
+    "Turn on Worktree": "开启工作树 (Worktree)",
+    "Continue uncommitted work": "继续未提交的改动",
+    "Save as environment": "保存为环境",
+    "Add files": "添加文件",
+    "Attach files": "添加附件",
+    "Upload file": "上传文件",
+    "Add folder": "添加文件夹",
+    "New folder": "新建文件夹",
+    "Open folder": "打开文件夹",
+    "Open in Terminal": "在终端打开",
+    "Open in Finder": "在访达显示",
+    "Open in Editor": "在编辑器打开",
+    "Copy link": "复制链接",
+    "Copy path": "复制路径",
+    "Fork session": "分支会话",
+    "Delete session": "删除会话",
+    "Archive session": "归档会话",
+    "Rename session": "重命名会话",
+    "Pin session": "置顶会话",
+    "Unpin session": "取消置顶",
+    "Mark unread": "标为未读",
+    "Mark read": "标为已读",
+    "New group": "新建分组",
+    "Rename group": "重命名分组",
+    "Delete group": "删除分组",
+    "Effort": "推理强度",
+    "Low": "低",
+    "Medium": "中",
+    "High": "高",
+    "Extra": "极高",
+    "Max": "最高",
   };
 
   // Strict parameterized templates for short UI counters.

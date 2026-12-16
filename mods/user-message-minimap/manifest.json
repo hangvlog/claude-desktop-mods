@@ -1,8 +1,8 @@
 {
   "id": "user-message-minimap",
   "name": "我的消息缩略图 (User Message Minimap)",
-  "version": "1.2.0",
-  "description": "Automatically shows a sleek free-floating & edge-dockable minimap and expandable outline of ONLY your sent messages inside every session, supporting free 2D drag positioning, 8-way edge/corner resizing with persistent size & position, switchable high-contrast color schemes, hover preview, active viewport sync, instant filtering, and one-click jump.",
+  "version": "1.2.1",
+  "description": "在会话中自动挂载仅展示本人发送消息的悬浮导航面板与贴边刻线缩略图，支持自由 2D 拖动定位、8 向边缘与四角缩放（自动持久化）、双高对比配色切换、悬停预览、视口同步高亮、关键词筛选与一键跳转定位。",
   "author": "hangvlog",
   "icon": { "symbol": "list.bullet.indent", "color": "#F59E0B" },
   "main": "main.js",
@@ -11,8 +11,8 @@
     {
       "key": "defaultMode",
       "type": "choice",
-      "label": "Default display mode",
-      "description": "How the user-message navigator appears when entering a session.",
+      "label": "默认展示形态",
+      "description": "进入会话时「我的消息」导航面板的默认呈现方式。",
       "options": [
         { "value": "drawer", "label": "进入会话自动展开列表（默认）" },
         { "value": "rail", "label": "贴边刻线缩略图（悬停预览，点击展开）" },
@@ -23,8 +23,8 @@
     {
       "key": "dockSide",
       "type": "choice",
-      "label": "Dock side",
-      "description": "Which edge of the conversation area to dock the message navigator. You can also flip or drag it between left and right directly in the panel.",
+      "label": "默认停靠边缘",
+      "description": "默认停靠在对话区域的左侧或右侧；也可直接拖动标题栏自由摆放或点面板按钮切换。",
       "options": [
         { "value": "right", "label": "页面右侧（默认，不遮正文起笔）" },
         { "value": "left", "label": "页面左侧（贴近阅读视线，不易遗忘）" }
@@ -34,8 +34,8 @@
     {
       "key": "colorScheme",
       "type": "choice",
-      "label": "Color scheme",
-      "description": "Palette for the drawer, minimap rail, and jump highlight. Also switchable anytime via the palette button in the panel header.",
+      "label": "面板配色方案",
+      "description": "控制展开面板、刻线缩略图与跳转高亮的配色；也可点面板标题栏色点随时切换。",
       "options": [
         { "value": "amber", "label": "暖琥珀金（高辨识，贴合 Claude 暖暗底）" },
         { "value": "indigo", "label": "提亮冷靛蓝（清爽高对比，保留紫蓝色系）" }
@@ -45,15 +45,15 @@
     {
       "key": "toggleShortcut",
       "type": "shortcut",
-      "label": "Toggle message list drawer shortcut",
-      "description": "Shortcut to expand or collapse the user-messages outline drawer.",
+      "label": "展开 / 收起列表快捷键",
+      "description": "用于快速展开或收起「我的消息」悬浮列表的快捷键。",
       "default": "Alt+KeyM"
     },
     {
       "key": "sortOrder",
       "type": "choice",
-      "label": "Message order in drawer",
-      "description": "Order of user messages shown inside the expanded drawer (the minimap rail always stays chronological top-to-bottom).",
+      "label": "列表消息排序方式",
+      "description": "展开列表中的消息展示顺序（贴边刻线始终按时间从上到下排列）。",
       "options": [
         { "value": "asc", "label": "正序（从早到晚，与对话一致）" },
         { "value": "desc", "label": "倒序（最新提问在顶部）" }
@@ -63,8 +63,8 @@
     {
       "key": "minMessages",
       "type": "number",
-      "label": "Minimum user messages to show",
-      "description": "Hide the minimap when a session has fewer user messages than this number.",
+      "label": "最少消息显示阈值",
+      "description": "当前会话中本人发送的消息少于该条数时自动隐藏浮窗。",
       "min": 1,
       "max": 10,
       "default": 1
@@ -72,22 +72,22 @@
     {
       "key": "showHoverPreview",
       "type": "toggle",
-      "label": "Show hover preview card on ticks",
-      "description": "Pop up a floating preview card when hovering over any minimap tick bar.",
+      "label": "悬停刻线显示预览卡片",
+      "description": "收起为贴边刻线时，鼠标悬停在任意刻线上弹出消息摘要预览卡片。",
       "default": true
     },
     {
       "key": "showTimestamps",
       "type": "toggle",
-      "label": "Show timestamps",
-      "description": "Display relative or clock time beside each user message in previews and the drawer.",
+      "label": "显示发送时间",
+      "description": "在预览卡片与展开列表中展示每条消息的发送时间。",
       "default": true
     },
     {
       "key": "closeDrawerOnJump",
       "type": "toggle",
-      "label": "Collapse drawer after jumping",
-      "description": "Automatically collapse an unpinned drawer after clicking a message to jump.",
+      "label": "点击跳转后自动收起",
+      "description": "未固定展开时，点击某条消息跳转后自动收起为贴边缩略图。",
       "default": false
     }
   ],
