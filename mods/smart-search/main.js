@@ -153,6 +153,13 @@ function activate(api) {
     html[data-ss-hide-native-search="1"] aside [data-ss-hidden-native="1"] {
       display: none !important;
     }
+    /* Tighten the extra 18px top gap above Pinned so hiding the native Search row leaves no awkward empty band */
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-testid="sidebar-pinned"] {
+      --df-group-pt: 2px;
+      --df-own-pt: 2px;
+      --df-group-band-mt: 2px;
+      --df-own-mt: 2px;
+    }
 
     /* Sidebar entry button */
     [data-ss-entry] {
