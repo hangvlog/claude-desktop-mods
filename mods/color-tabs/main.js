@@ -276,21 +276,66 @@ function activate(api) {
     [data-ct-title]::after { content: attr(data-ct-name); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     [data-ct-badge] {
       display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-      width: 22px; height: 22px; border-radius: calc(var(--ct-inner-radius) - var(--ct-padding)); cursor: pointer;
-      color: var(--ct-text);
+      width: 22px; height: 22px; padding: 0; border-radius: calc(var(--ct-inner-radius) - var(--ct-padding)); cursor: pointer;
+      color: var(--ct-text); font-size: 11px; font-weight: 500; line-height: 1;
       background: color-mix(in srgb, var(--ct-accent) 26%, transparent);
+      transition: background-color 0.14s ease, box-shadow 0.14s ease, padding 0.14s ease, border-radius 0.14s ease;
     }
-    [data-ct-badge]:hover { background: color-mix(in srgb, var(--ct-accent) 40%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ct-accent) 50%, transparent); }
+    [data-ct-badge] [data-ct-badge-icon] {
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
     [data-ct-badge] svg { width: 14px; height: 14px; }
+    [data-ct-badge] [data-ct-dot] {
+      display: none;
+      width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+      background: var(--ct-accent);
+      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ct-accent) 34%, transparent);
+    }
+    [data-ct-badge] [data-ct-btn-label] { display: none; white-space: nowrap; }
 
-    /* Per-workspace header right indicator & hover color button:
-       - Hidden completely when idle and not hovered.
-       - Shows status-synced blinking dot (running/waiting/failed/background) and/or steady green check (completed/unread) at rest.
-       - Transforms into crisp "配色" pill on header hover so workspace colors remain 1-click editable. */
+    /* Left-side hover "配色" trigger on workspace header (keeps right-side native actions untouched) */
     @keyframes ct-btn-in {
-      from { opacity: 0; transform: translateX(2px); }
+      from { opacity: 0.72; transform: translateX(-2px); }
       to   { opacity: 1; transform: translateX(0); }
     }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-badge],
+    [data-ct-badge]:hover,
+    [data-ct-badge]:focus-visible {
+      width: auto;
+      padding: 0 7px 0 5px;
+      gap: 4px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 44%, transparent);
+    }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-badge]::after,
+    [data-ct-badge]:hover::after,
+    [data-ct-badge]:focus-visible::after { display: none; }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ct-section] [data-sidebar-group-label]:hover [data-ct-badge],
+      [data-ct-badge]:hover,
+      [data-ct-badge]:focus-visible {
+        animation: ct-btn-in 120ms ease-out;
+      }
+    }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-badge] [data-ct-badge-icon],
+    [data-ct-badge]:hover [data-ct-badge-icon],
+    [data-ct-badge]:focus-visible [data-ct-badge-icon] { display: none; }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-badge] [data-ct-dot],
+    [data-ct-badge]:hover [data-ct-dot],
+    [data-ct-badge]:focus-visible [data-ct-dot] { display: inline-block; }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-badge] [data-ct-btn-label],
+    [data-ct-badge]:hover [data-ct-btn-label],
+    [data-ct-badge]:focus-visible [data-ct-btn-label] { display: inline; }
+    [data-ct-badge]:hover,
+    [data-ct-badge]:focus-visible {
+      background: color-mix(in srgb, var(--ct-accent) 34%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 62%, transparent);
+    }
+
+    /* Per-workspace header right passive status indicator:
+       - Hidden completely when idle or while hovered (so native right-side + / ... actions never shift).
+       - Shows status-synced blinking dot (running/waiting/failed/background) and/or steady green check (completed/unread) at rest. */
     @keyframes ct-status-blink {
       0%, 100% {
         opacity: 1;
@@ -323,45 +368,44 @@ function activate(api) {
         box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--ct-active-color) 0%, transparent);
       }
     }
-    [data-ct-color-btn] {
-      all: unset; box-sizing: border-box;
+    [data-ct-status-indicator] {
       display: none; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
       height: 20px; min-width: 20px; padding: 0 3px; margin-inline: 2px;
-      border-radius: 999px; cursor: pointer;
-      color: var(--ct-text); font-size: 11px; font-weight: 500; line-height: 1;
-      transition: opacity 0.14s ease, background-color 0.14s ease, padding 0.14s ease, box-shadow 0.14s ease;
+      pointer-events: none;
     }
-    [data-ct-color-btn][data-ct-has-status] {
+    [data-ct-status-indicator][data-ct-has-status] {
       display: inline-flex;
-      opacity: 1;
     }
-    [data-ct-color-btn] [data-ct-status-wrap] {
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-status-indicator] {
+      display: none;
+    }
+    [data-ct-status-indicator] [data-ct-status-wrap] {
       display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
     }
-    [data-ct-color-btn] [data-ct-live-dot] {
+    [data-ct-status-indicator] [data-ct-live-dot] {
       display: none;
       width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
       background: var(--ct-active-color, #38BDF8);
       box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ct-active-color, #38BDF8) 32%, transparent);
     }
-    [data-ct-color-btn][data-ct-active-state] [data-ct-live-dot] {
+    [data-ct-status-indicator][data-ct-active-state] [data-ct-live-dot] {
       display: inline-block;
     }
     @media (prefers-reduced-motion: no-preference) {
-      [data-ct-color-btn][data-ct-active-state="running"] [data-ct-live-dot] {
+      [data-ct-status-indicator][data-ct-active-state="running"] [data-ct-live-dot] {
         animation: ct-status-blink 1.25s ease-in-out infinite;
       }
-      [data-ct-color-btn][data-ct-active-state="failed"] [data-ct-live-dot] {
+      [data-ct-status-indicator][data-ct-active-state="failed"] [data-ct-live-dot] {
         animation: ct-status-blink 1.05s ease-in-out infinite;
       }
-      [data-ct-color-btn][data-ct-active-state="waiting"] [data-ct-live-dot] {
+      [data-ct-status-indicator][data-ct-active-state="waiting"] [data-ct-live-dot] {
         animation: ct-status-blink 1.35s ease-in-out infinite;
       }
-      [data-ct-color-btn][data-ct-active-state="background"] [data-ct-live-dot] {
+      [data-ct-status-indicator][data-ct-active-state="background"] [data-ct-live-dot] {
         animation: ct-status-blink-soft 1.75s ease-in-out infinite;
       }
     }
-    [data-ct-color-btn] [data-ct-done-mark] {
+    [data-ct-status-indicator] [data-ct-done-mark] {
       display: none; align-items: center; justify-content: center; flex-shrink: 0;
       width: 15px; height: 15px; border-radius: 50%;
       color: var(--ct-done-color, #22C55E);
@@ -369,44 +413,9 @@ function activate(api) {
       box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-done-color, #22C55E) 52%, transparent),
                   0 0 5px color-mix(in srgb, var(--ct-done-color, #22C55E) 22%, transparent);
     }
-    [data-ct-color-btn] [data-ct-done-mark] svg { width: 10px; height: 10px; }
-    [data-ct-color-btn][data-ct-has-done] [data-ct-done-mark] {
+    [data-ct-status-indicator] [data-ct-done-mark] svg { width: 10px; height: 10px; }
+    [data-ct-status-indicator][data-ct-has-done] [data-ct-done-mark] {
       display: inline-flex;
-    }
-    [data-ct-color-btn] [data-ct-dot] {
-      display: none;
-      width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-      background: var(--ct-accent);
-      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ct-accent) 34%, transparent);
-    }
-    [data-ct-color-btn] [data-ct-btn-label] { display: none; white-space: nowrap; }
-    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn],
-    [data-ct-color-btn]:hover,
-    [data-ct-color-btn]:focus-visible {
-      display: inline-flex;
-      opacity: 1;
-      padding: 0 7px 0 5px;
-      background: color-mix(in srgb, var(--ct-accent) 18%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 36%, transparent);
-    }
-    @media (prefers-reduced-motion: no-preference) {
-      [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn],
-      [data-ct-color-btn]:hover,
-      [data-ct-color-btn]:focus-visible {
-        animation: ct-btn-in 120ms ease-out;
-      }
-    }
-    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn] [data-ct-status-wrap],
-    [data-ct-color-btn]:hover [data-ct-status-wrap],
-    [data-ct-color-btn]:focus-visible [data-ct-status-wrap] { display: none; }
-    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn] [data-ct-dot],
-    [data-ct-color-btn]:hover [data-ct-dot],
-    [data-ct-color-btn]:focus-visible [data-ct-dot] { display: inline-block; }
-    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn] [data-ct-btn-label],
-    [data-ct-color-btn]:hover [data-ct-btn-label],
-    [data-ct-color-btn]:focus-visible [data-ct-btn-label] { display: inline; }
-    [data-ct-color-btn]:hover {
-      background: color-mix(in srgb, var(--ct-accent) 28%, transparent);
     }
 
     /* The app spaces rows with a margin below each; above each keeps the last row flush with the block's padding. */
@@ -604,34 +613,43 @@ function activate(api) {
     if (!badge) {
       badge = document.createElement("span");
       badge.setAttribute("data-ct-badge", "");
-      badge.title = "点击修改此工作区的图标与颜色";
+      badge.setAttribute("role", "button");
+      badge.setAttribute("tabindex", "0");
+      badge.title = DEFAULT_COLOR_BTN_TITLE;
+      badge.innerHTML = `<span data-ct-badge-icon aria-hidden="true"></span><span data-ct-dot aria-hidden="true"></span><span data-ct-btn-label>配色</span>`;
       bindPickerTrigger(badge, section);
+      badge.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.stopPropagation();
+          event.preventDefault();
+          openPicker(section, badge);
+        }
+      });
       title.prepend(badge);
     }
-    if (badge.dataset.icon !== icon) {
+    const badgeIcon = badge.querySelector("[data-ct-badge-icon]");
+    if (badgeIcon && badge.dataset.icon !== icon) {
       badge.dataset.icon = icon;
-      badge.innerHTML = iconMarkup(icon);
+      badgeIcon.innerHTML = iconMarkup(icon);
     }
     const headerRow = title.closest("[data-sidebar-group-label]") || title.parentElement;
     if (headerRow) {
-      // Check anywhere inside the header row so nested button structures never duplicate the trigger.
-      let colorBtn = headerRow.querySelector("[data-ct-color-btn]");
-      if (!colorBtn) {
-        colorBtn = document.createElement("button");
-        colorBtn.type = "button";
-        colorBtn.setAttribute("data-ct-color-btn", "");
-        colorBtn.title = DEFAULT_COLOR_BTN_TITLE;
-        colorBtn.innerHTML = `<span data-ct-status-wrap aria-hidden="true"><span data-ct-live-dot></span><span data-ct-done-mark>${DONE_CHECK_SVG}</span></span><span data-ct-dot></span><span data-ct-btn-label>配色</span>`;
-        bindPickerTrigger(colorBtn, section);
-        // Place as a direct child of headerRow (never inside <button data-group-toggle>) before trailing actions.
+      // Remove any legacy right-side hover color button on hot reload.
+      headerRow.querySelectorAll("[data-ct-color-btn]").forEach((el) => el.remove());
+      let statusInd = headerRow.querySelector("[data-ct-status-indicator]");
+      if (!statusInd) {
+        statusInd = document.createElement("span");
+        statusInd.setAttribute("data-ct-status-indicator", "");
+        statusInd.setAttribute("aria-hidden", "true");
+        statusInd.innerHTML = `<span data-ct-status-wrap><span data-ct-live-dot></span><span data-ct-done-mark>${DONE_CHECK_SVG}</span></span>`;
         const toggleBtn = title.closest("button");
         const directAnchor = (toggleBtn && toggleBtn.parentElement === headerRow)
           ? toggleBtn
           : (title.parentElement === headerRow ? title : null);
         if (directAnchor) {
-          directAnchor.insertAdjacentElement("afterend", colorBtn);
+          directAnchor.insertAdjacentElement("afterend", statusInd);
         } else {
-          headerRow.appendChild(colorBtn);
+          headerRow.appendChild(statusInd);
         }
       }
     }
@@ -687,27 +705,29 @@ function activate(api) {
     if (summaryState) section.setAttribute("data-ct-status", summaryState);
     else section.removeAttribute("data-ct-status");
 
-    const colorBtn = section.querySelector("[data-ct-color-btn]");
-    if (!colorBtn) return;
+    const statusInd = section.querySelector("[data-ct-status-indicator]");
+    const badge = section.querySelector("[data-ct-badge]");
     const sig = `${status.activeState}|${status.hasUnread ? 1 : 0}|${status.counts.failed},${status.counts.waiting},${status.counts.running},${status.counts.background},${status.counts.unread}|${activeColor}|${doneColor}`;
-    if (colorBtn.dataset.ctStatusSig === sig) return;
-    colorBtn.dataset.ctStatusSig = sig;
-
-    colorBtn.toggleAttribute("data-ct-has-status", status.hasAny);
-    if (status.activeState) {
-      colorBtn.setAttribute("data-ct-active-state", status.activeState);
-      colorBtn.style.setProperty("--ct-active-color", activeColor);
-    } else {
-      colorBtn.removeAttribute("data-ct-active-state");
-      colorBtn.style.removeProperty("--ct-active-color");
+    if (statusInd && statusInd.dataset.ctStatusSig !== sig) {
+      statusInd.dataset.ctStatusSig = sig;
+      statusInd.toggleAttribute("data-ct-has-status", status.hasAny);
+      if (status.activeState) {
+        statusInd.setAttribute("data-ct-active-state", status.activeState);
+        statusInd.style.setProperty("--ct-active-color", activeColor);
+      } else {
+        statusInd.removeAttribute("data-ct-active-state");
+        statusInd.style.removeProperty("--ct-active-color");
+      }
+      statusInd.toggleAttribute("data-ct-has-done", status.hasUnread);
+      if (status.hasUnread) {
+        statusInd.style.setProperty("--ct-done-color", doneColor);
+      } else {
+        statusInd.style.removeProperty("--ct-done-color");
+      }
+      const statusTitle = formatStatusTitle(status.counts);
+      statusInd.title = statusTitle;
+      if (badge) badge.title = statusTitle;
     }
-    colorBtn.toggleAttribute("data-ct-has-done", status.hasUnread);
-    if (status.hasUnread) {
-      colorBtn.style.setProperty("--ct-done-color", doneColor);
-    } else {
-      colorBtn.style.removeProperty("--ct-done-color");
-    }
-    colorBtn.title = formatStatusTitle(status.counts);
   }
 
   function refreshStatuses() {
@@ -863,7 +883,7 @@ function activate(api) {
           stale.removeAttribute("data-ct-display");
           stale.removeAttribute("data-ct-status");
           stale.style.removeProperty("--ct-accent");
-          stale.querySelectorAll("[data-ct-badge], [data-ct-color-btn], [data-ct-more], [data-ct-orbit], [data-ct-sparks]").forEach((el) => el.remove());
+          stale.querySelectorAll("[data-ct-badge], [data-ct-status-indicator], [data-ct-color-btn], [data-ct-more], [data-ct-orbit], [data-ct-sparks]").forEach((el) => el.remove());
         }
       }
     }
@@ -1281,7 +1301,7 @@ function activate(api) {
     const workspaces = collectWorkspaces();
     return {
       ok: true,
-      version: "1.6.1",
+      version: "1.6.3",
       recentsEnabled: RECENTS_BLOCK,
       recentsSoft: RECENTS_SOFT,
       defaultProjectColor: PROJECT_LOOK.color,
@@ -1289,8 +1309,8 @@ function activate(api) {
       routinesDefaultColor: ROUTINES_LOOK.color,
       statusColors: { ...statusColors },
       totalBlocks: document.querySelectorAll("[data-ct-section]").length,
-      colorBtnCount: document.querySelectorAll("[data-ct-color-btn]").length,
-      activeStatusCount: document.querySelectorAll("[data-ct-color-btn][data-ct-has-status]").length,
+      colorBtnCount: document.querySelectorAll("[data-ct-badge]").length,
+      activeStatusCount: document.querySelectorAll("[data-ct-status-indicator][data-ct-has-status]").length,
       hasRecentsBlock: Boolean(recentsEl),
       recentsAccent: recentsEl?.style.getPropertyValue("--ct-accent") || null,
       recentsTitle: recentsEl?.getAttribute("data-ct-display") || null,
@@ -1327,7 +1347,7 @@ function activate(api) {
     cancelAnimationFrame(orbitFrame);
     closePicker();
     delete window.__cdmColorTabsDebug;
-    document.querySelectorAll("[data-ct-badge], [data-ct-color-btn], [data-ct-more], [data-ct-orbit], [data-ct-sparks]").forEach((el) => el.remove());
+    document.querySelectorAll("[data-ct-badge], [data-ct-status-indicator], [data-ct-color-btn], [data-ct-more], [data-ct-orbit], [data-ct-sparks]").forEach((el) => el.remove());
     document.querySelectorAll("[data-ct-section]").forEach((el) => el.style.removeProperty("--ct-accent"));
     for (const attribute of ATTRIBUTES) {
       document.querySelectorAll(`[${attribute}]`).forEach((el) => el.removeAttribute(attribute));
