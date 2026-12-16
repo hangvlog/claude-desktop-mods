@@ -235,6 +235,7 @@ function activate(api) {
           /* Codex-style 2-tier composer: full-width ~2-line text canvas on top,
              + and Send actions anchored cleanly on the bottom action row underneath */
           html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
+            --cmp-lead-w: 0px !important;
             padding-inline-start: 4px !important;
             padding-inline-end: 4px !important;
             padding-top: 2px !important;
