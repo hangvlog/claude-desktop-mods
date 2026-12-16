@@ -1,0 +1,165 @@
+{
+  "id": "codex-ui",
+  "name": "Codex 风格 UI",
+  "version": "1.0.0",
+  "description": "将 Claude 桌面端重塑为 Codex 风格的工程工作台界面：支持冷峻黑白灰与多套开发者主题、macOS 原生无衬线排版、悬浮圆角主画布、22px 大圆角胶囊输入框、右对齐用户气泡与独立用户气泡背景色自定义、紧凑工具条/Diff、高密度侧边栏、800px 居中阅读列与极细滚动条，每一项均可独立开关。",
+  "author": "imfangs",
+  "icon": { "symbol": "paintbrush.pointed.fill", "color": "#0285FF" },
+  "main": "main.js",
+  "touches": ["sidebar", "header", "main"],
+  "settings": [
+    {
+      "key": "enablePalette",
+      "type": "toggle",
+      "label": "1. Codex 配色与画布层级",
+      "description": "去除暖陶土色，改为 Codex 沉底侧边栏 + 亮一层主画布 + 工程蓝强调色，自动适配亮/暗模式。",
+      "default": true
+    },
+    {
+      "key": "themePreset",
+      "type": "choice",
+      "label": "配色主题预设",
+      "description": "仅在开启「Codex 配色与画布层级」时生效；每套预设均内置亮/暗双模式调色。",
+      "options": [
+        { "value": "codex-neutral", "label": "Codex Neutral（默认冷峻黑白灰）" },
+        { "value": "tokyo-night", "label": "Tokyo Night（夜色蓝紫）" },
+        { "value": "github", "label": "GitHub（工程清灰蓝）" },
+        { "value": "linear", "label": "Linear Mono（极简冷灰紫）" }
+      ],
+      "default": "codex-neutral"
+    },
+    {
+      "key": "enableTypography",
+      "type": "toggle",
+      "label": "2. macOS 系统无衬线字体与排版",
+      "description": "将界面与回复正文统一为 -apple-system 无衬线 + SF Mono 等宽代码，告别衬线文章风。",
+      "default": true
+    },
+    {
+      "key": "fontDensity",
+      "type": "choice",
+      "label": "字号与行距密度",
+      "description": "仅在开启「系统无衬线字体与排版」时生效。",
+      "options": [
+        { "value": "codex", "label": "Codex 标准紧凑（正文 14px / 代码 12.5px）" },
+        { "value": "comfortable", "label": "舒适适中（正文 15px / 代码 13px）" }
+      ],
+      "default": "codex"
+    },
+    {
+      "key": "enableInsetCanvas",
+      "type": "toggle",
+      "label": "3. 悬浮圆角主画布与精干顶栏",
+      "description": "主工作区采用 12px 圆角内嵌卡片与 0.5px 极细描边，顶栏更紧凑利落。",
+      "default": true
+    },
+    {
+      "key": "enableComposer",
+      "type": "toggle",
+      "label": "4. 悬浮大圆角胶囊输入框",
+      "description": "将底部输入框改为 22px 圆角悬浮胶囊，暗色配细亮边，发送键切换为黑白反转圆形按钮。",
+      "default": true
+    },
+    {
+      "key": "enableUserBubbleLayout",
+      "type": "toggle",
+      "label": "5. 用户消息气泡形态与对齐",
+      "description": "将用户提问收束为紧致圆角气泡（18px 圆角、克制最大宽度与内边距）。",
+      "default": true
+    },
+    {
+      "key": "userBubbleAlign",
+      "type": "choice",
+      "label": "用户气泡对齐方式",
+      "description": "仅在开启「用户消息气泡形态与对齐」时生效。",
+      "options": [
+        { "value": "right", "label": "右对齐（Codex / ChatGPT 风格）" },
+        { "value": "left", "label": "左对齐（工程卡片风格）" }
+      ],
+      "default": "right"
+    },
+    {
+      "key": "enableUserBubbleColor",
+      "type": "toggle",
+      "label": "6. 用户消息气泡背景色",
+      "description": "独立控制用户消息气泡的背景色与柔和细描边，让自己的提问在长对话中一眼清晰可辨。",
+      "default": true
+    },
+    {
+      "key": "userBubbleColorStyle",
+      "type": "choice",
+      "label": "用户气泡配色方案",
+      "description": "选择预设底色，或切到「自定义颜色」使用下方色盘；均自动适配亮/暗模式。",
+      "options": [
+        { "value": "codex-neutral", "label": "Codex 经典中性灰（推荐）" },
+        { "value": "codex-blue", "label": "Codex 工程淡蓝" },
+        { "value": "soft-slate", "label": "冷雾蓝灰" },
+        { "value": "soft-mint", "label": "清新薄荷绿" },
+        { "value": "soft-lavender", "label": "柔雾薰衣草" },
+        { "value": "custom", "label": "自定义颜色（使用下方色盘）" }
+      ],
+      "default": "codex-neutral"
+    },
+    {
+      "key": "userBubbleCustomColor",
+      "type": "color",
+      "label": "自定义用户气泡底色",
+      "description": "当上方选「自定义颜色」时生效；会自动按亮/暗模式混入透明底色与细描边，保证文字高对比度。",
+      "presets": ["#3A83F7", "#64748B", "#10B981", "#8B5CF6", "#F59E0B", "#EC4899"],
+      "default": "#3A83F7"
+    },
+    {
+      "key": "userBubbleColorStrength",
+      "type": "choice",
+      "label": "用户气泡底色浓淡",
+      "description": "调整用户消息气泡背景色的显眼程度。",
+      "options": [
+        { "value": "subtle", "label": "极淡通透" },
+        { "value": "medium", "label": "Codex 适中（推荐）" },
+        { "value": "vivid", "label": "鲜明易辨" }
+      ],
+      "default": "medium"
+    },
+    {
+      "key": "enableCompactTools",
+      "type": "toggle",
+      "label": "7. 紧凑工具调用与 Codex 风格 Diff / 代码块",
+      "description": "收紧工具步骤与思考折叠区间距，为代码块和 Diff 加上 0.5px 细框与清爽高对比绿红增删色。",
+      "default": true
+    },
+    {
+      "key": "enableCompactSidebar",
+      "type": "toggle",
+      "label": "8. 侧边栏高密度紧凑化",
+      "description": "将侧边栏行高收紧至 30px、分组标题小号灰字与清晰选中胶囊（自动避让 Color Tabs / Status Glow 着色）。",
+      "default": true
+    },
+    {
+      "key": "enableChatWidth",
+      "type": "toggle",
+      "label": "9. 对话阅读列居中最大宽度",
+      "description": "宽屏下将消息流与底部输入框统一按居中最大宽度对齐，减少视线跨屏扫读疲劳。",
+      "default": true
+    },
+    {
+      "key": "chatMaxWidth",
+      "type": "choice",
+      "label": "对话区最大宽度",
+      "description": "仅在开启「对话阅读列居中最大宽度」时生效。",
+      "options": [
+        { "value": "800", "label": "Codex 标准 800px" },
+        { "value": "920", "label": "适中 920px" },
+        { "value": "1080", "label": "宽屏 1080px" }
+      ],
+      "default": "800"
+    },
+    {
+      "key": "enableMicroChrome",
+      "type": "toggle",
+      "label": "10. 极细悬浮滚动条与毛玻璃弹层",
+      "description": "统一全站超细半透明滚动条、下拉菜单 0.5px 细描边与轻毛玻璃背景。",
+      "default": true
+    }
+  ],
+  "testedOn": "Claude 5.1231"
+}
