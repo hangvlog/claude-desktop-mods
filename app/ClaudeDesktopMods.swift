@@ -177,13 +177,16 @@ enum Automation {
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
-    /// Shrinks the window as far as it goes, into the bottom-right corner of the main screen and
-    /// nearly all off it. DevTools saves its bounds when it closes, so it opens there next time.
+    /// Keeps a usable WebView viewport (400x240) so DevTools Console's CodeMirror never drops
+    /// paste events, while tucking the window off the right edge of the main screen (4 px visible).
     static func tuckAway(_ window: AXUIElement) {
         guard let screen = NSScreen.screens.first?.frame else { return }
-        var size = CGSize(width: 1, height: 1)
+        var size = CGSize(width: 400, height: 240)
         // Accessibility positions start at the top-left of the main screen.
-        var origin = CGPoint(x: screen.maxX - 4, y: screen.height - 4)
+        var origin = CGPoint(x: screen.maxX - 4, y: max(40, screen.height - 260))
+        if let value = AXValueCreate(.cgPoint, &origin) {
+            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+        }
         if let value = AXValueCreate(.cgSize, &size) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
         }
@@ -214,6 +217,7 @@ enum Key {
     static let p: CGKeyCode = 35
     static let enter: CGKeyCode = 36
     static let delete: CGKeyCode = 51
+    static let escape: CGKeyCode = 53
 }
 
 private struct PasteboardSnapshot {
@@ -720,6 +724,11 @@ final class Model: ObservableObject {
             if Automation.isInConsole(of: pid) {
                 return (true, "alreadyInConsole(attempt=\(attempt))")
             }
+            if attempt > 1 && Automation.isInCommandMenu(of: pid) {
+                Automation.press(Key.escape, [], to: pid)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard Automation.isFocused(devTools, of: pid) else { continue }
+            }
             Automation.press(Key.p, [.maskCommand, .maskShift], to: pid)
             let menuReady = await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(40)) {
                 Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
@@ -861,20 +870,13 @@ final class Model: ObservableObject {
                 // Step 1 (only if window.__cdmAssets isn't already populated in the live page):
                 // prime large JSON assets via lock-step Base64 chunks + JSON.parse (zero eval).
                 if let assetsJson = assetsText {
-                    let probeExpr = "copy(window.__cdmAssets&&Object.values(window.__cdmAssets).some(m=>m&&Object.keys(m).length)?\"cached\":\"need\")"
-                    var cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 220, expectPrefix: "c")
+                    let probeExpr = "copy(window.__cdmAssets&&Object.values(window.__cdmAssets).some(m=>m&&Object.keys(m).length)?\"cdm:cached\":\"cdm:need\")"
+                    var cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 220, expectPrefix: "cdm:", waitTimeoutMs: 2500)
                     if cacheProbe == nil {
-                        // Either returned "need" or Self-XSS guard is active; check specifically for "need" vs nil
-                        let curPb = pb.string(forType: .string) ?? ""
-                        if curPb == "need" {
-                            cacheProbe = "need"
-                        } else {
-                            await unlockSelfXss()
-                            cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 240, expectPrefix: "cached", waitTimeoutMs: 1200)
-                                ?? ((pb.string(forType: .string) == "need") ? "need" : nil)
-                        }
+                        await unlockSelfXss()
+                        cacheProbe = await runSnippet(probeExpr, pasteDelayMs: 240, expectPrefix: "cdm:", waitTimeoutMs: 2500)
                     }
-                    if cacheProbe == "cached" {
+                    if cacheProbe == "cdm:cached" {
                         stepLog += " -> assetsReused"
                     } else {
                         let b64 = Data(assetsJson.utf8).base64EncodedString()
@@ -892,7 +894,7 @@ final class Model: ObservableObject {
                             initAck = await runSnippet("copy((window.__cdmB64=[],clear(),\"c0\"))", pasteDelayMs: 260, expectPrefix: "c0")
                         }
                         guard initAck != nil else {
-                            stepLog += " -> initFailed(pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
+                            stepLog += " -> initFailed(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)), pb=\(pb.string(forType: .string)?.prefix(24) ?? "nil"))"
                             return false
                         }
                         for (i, chunk) in chunks.enumerated() {
@@ -990,10 +992,10 @@ final class Model: ObservableObject {
             : "Hot-reloaded in Claude (\(kb) KB, no restart)."
     }
 
-    /// Re-initializes runtime v2 (~10 KB) and loads each enabled mod individually (~10-50 KB each)
-    /// so full hot reload scales to dozens of mods without giant monolithic Console pastes.
+    /// Re-initializes runtime v2 (~20 KB) and loads each enabled mod individually (~12-130 KB each)
+    /// inside a single DevTools session so full hot reload stays fast without giant monolithic pastes.
     private func hotReloadIncrementalAll(_ enabledMods: [ModInfo]) async -> Bool {
-        busy = "Bundling runtime…"
+        busy = "Bundling runtime & mods…"
         let rtBuild = await runScript("install.py", arguments: ["--hot-runtime"])
         let rtURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-runtime.js")
         guard rtBuild == "Done.",
@@ -1002,55 +1004,82 @@ final class Model: ObservableObject {
             return false
         }
 
+        var modPayloads: [(mod: ModInfo, code: String)] = []
+        var totalBytes = rtCode.utf8.count
+        for mod in enabledMods {
+            let buildOutput = await runScript("install.py", arguments: ["--hot-mod", mod.id])
+            let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(mod.id).js")
+            guard buildOutput == "Done.",
+                  let code = try? String(contentsOf: bundleURL, encoding: .utf8),
+                  !code.isEmpty else {
+                return false
+            }
+            totalBytes += code.utf8.count
+            modPayloads.append((mod, code))
+        }
+
         let pasteSnapshot = PasteboardSnapshot.capture()
+        defer { pasteSnapshot.restore() }
+
         var rtOk = false
-        let sentinel = "__CDM_RT_SENTINEL__"
-        let rtSent = await inDevTools("Loading runtime v2…") { pid, devTools in
+        var loaded: [String] = []
+        let sentinel = "__CDM_INC_SENTINEL__"
+
+        let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             guard console.ok else { return false }
+
             let pb = NSPasteboard.general
-            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
-            let wrapped = "copy(JSON.stringify((() => { try {\n\(rtCode)\nreturn { ok: true, rv: window.__cdm?.runtimeVersion ?? 0 }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
-            pb.clearContents()
-            pb.setString(wrapped, forType: .string)
-            Automation.press(Key.v, .maskCommand, to: pid)
-            try? await Task.sleep(for: .milliseconds(260))
-            guard Automation.isFocused(devTools, of: pid) else { return false }
-            pb.clearContents()
-            pb.setString(sentinel, forType: .string)
-            Automation.press(Key.enter, to: pid)
-            var ack: String?
-            _ = await waitUntil(timeout: .milliseconds(4000), interval: .milliseconds(30)) {
-                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
-                ack = cur
-                return true
+            func pasteAndAck(_ js: String, pasteDelayMs: Int, timeoutMs: Int) async -> String? {
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
+                pb.clearContents()
+                pb.setString(js, forType: .string)
+                Automation.press(Key.v, .maskCommand, to: pid)
+                try? await Task.sleep(for: .milliseconds(pasteDelayMs))
+                guard Automation.isFocused(devTools, of: pid) else { return nil }
+                pb.clearContents()
+                pb.setString(sentinel, forType: .string)
+                Automation.press(Key.enter, to: pid)
+                var ack: String?
+                _ = await waitUntil(timeout: .milliseconds(timeoutMs), interval: .milliseconds(30)) {
+                    guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
+                    ack = cur
+                    return true
+                }
+                return ack
             }
-            if let ack, ack.contains("\"ok\":true") {
-                rtOk = true
-                return true
+
+            try? await Task.sleep(for: .milliseconds(120))
+            let rtWrapped = "copy(JSON.stringify((() => { try {\n\(rtCode)\nclear();\nreturn { ok: true, rv: window.__cdm?.runtimeVersion ?? 0 }; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+            guard let rtAck = await pasteAndAck(rtWrapped, pasteDelayMs: 260, timeoutMs: 4000),
+                  rtAck.contains("\"ok\":true") else {
+                return false
             }
-            return false
+            rtOk = true
+
+            for item in modPayloads {
+                let delayMs = item.code.utf8.count > 80_000 ? 420 : (item.code.utf8.count > 35_000 ? 320 : 220)
+                let wrapped = "copy(JSON.stringify((() => { try { const r = \(item.code); clear(); return r; } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
+                var ack = await pasteAndAck(wrapped, pasteDelayMs: delayMs, timeoutMs: 4500)
+                if ack == nil || !(ack?.contains("\"ok\":true") ?? false) {
+                    try? await Task.sleep(for: .milliseconds(160))
+                    ack = await pasteAndAck(wrapped, pasteDelayMs: delayMs + 100, timeoutMs: 4500)
+                }
+                if let ack, ack.contains("\"ok\":true") {
+                    loaded.append("\(item.mod.id)@\(item.mod.version)")
+                }
+            }
+            return loaded.count == modPayloads.count
         }
-        pasteSnapshot.restore()
-        guard rtSent, rtOk else {
+
+        Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
+        guard sent, rtOk else {
             log("Incremental runtime reload failed; falling back to monolithic bundle.")
             return false
         }
-
-        var loaded: [String] = []
-        var totalBytes = rtCode.utf8.count
-        for mod in enabledMods {
-            try? await Task.sleep(for: .milliseconds(420))
-            var ok = await injectSingleModPayload(mod.id, recordTotal: &totalBytes)
-            if !ok {
-                try? await Task.sleep(for: .milliseconds(500))
-                ok = await injectSingleModPayload(mod.id, recordTotal: &totalBytes)
-            }
-            if ok { loaded.append("\(mod.id)@\(mod.version)") }
-        }
         guard loaded.count == enabledMods.count else {
-            log("Hot reload failed: incremental loaded \(loaded.count)/\(enabledMods.count) mods")
-            return true
+            log("Incremental reload loaded \(loaded.count)/\(enabledMods.count) mods; falling back to monolithic bundle.")
+            return false
         }
         selfXssCleared = true
         hotAssetsPrimed = true
@@ -1065,49 +1094,6 @@ final class Model: ObservableObject {
         log("Hot-reloaded mods (incremental, \(kb) KB): \(loaded.joined(separator: ", "))")
         message = "Hot-reloaded \(loaded.count) mods (incremental, no restart)."
         return true
-    }
-
-    private func injectSingleModPayload(_ modId: String, recordTotal: inout Int) async -> Bool {
-        let buildOutput = await runScript("install.py", arguments: ["--hot-mod", modId])
-        let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(modId).js")
-        guard buildOutput == "Done.",
-              let code = try? String(contentsOf: bundleURL, encoding: .utf8),
-              !code.isEmpty else {
-            return false
-        }
-        recordTotal += code.utf8.count
-        let pasteSnapshot = PasteboardSnapshot.capture()
-        var modOk = false
-        let sentinel = "__CDM_MOD_SENTINEL__"
-        let sent = await inDevTools("Loading \(modId)…") { pid, devTools in
-            let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
-            guard console.ok else { return false }
-            let pb = NSPasteboard.general
-            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
-            let wrapped = "copy(JSON.stringify((() => { try { return \(code); } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
-            pb.clearContents()
-            pb.setString(wrapped, forType: .string)
-            Automation.press(Key.v, .maskCommand, to: pid)
-            let delayMs = code.utf8.count > 35_000 ? 360 : 260
-            try? await Task.sleep(for: .milliseconds(delayMs))
-            guard Automation.isFocused(devTools, of: pid) else { return false }
-            pb.clearContents()
-            pb.setString(sentinel, forType: .string)
-            Automation.press(Key.enter, to: pid)
-            var ack: String?
-            _ = await waitUntil(timeout: .milliseconds(4500), interval: .milliseconds(30)) {
-                guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix("{") else { return false }
-                ack = cur
-                return true
-            }
-            if let ack, ack.contains("\"ok\":true") {
-                modOk = true
-                return true
-            }
-            return false
-        }
-        pasteSnapshot.restore()
-        return sent && modOk
     }
 
     /// Incrementally hot-reloads a single mod (O(1) payload, ~10-60 KB) via runtime v2's
@@ -1754,21 +1740,37 @@ final class Model: ObservableObject {
         Automation.showWebPages(true, of: pid)
         defer { if !keepWebPagesShown { Automation.showWebPages(false, of: pid) } }
         // ⌥⌘I would close a DevTools left open, by the user or by a run that failed.
-        for window in Automation.windows(of: pid) where Automation.isDevTools(window) { Automation.close(window) }
-        let known = Automation.windows(of: pid)
-        // ⌥⌘I opens DevTools for the page that has the cursor. Claude's window holds two: its
-        // own frame, where the cursor is in a Code session, and claude.ai (or app://localhost), where mods run.
-        if let page = known.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
-            AXUIElementSetAttributeValue(page, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let existingDT = Automation.windows(of: pid).filter(Automation.isDevTools)
+        if !existingDT.isEmpty {
+            for window in existingDT { Automation.close(window) }
+            _ = await waitUntil(timeout: .seconds(2), interval: .milliseconds(50)) {
+                Automation.windows(of: pid).allSatisfy { !Automation.isDevTools($0) }
+            }
         }
-        Automation.press(Key.i, [.maskCommand, .maskAlternate], to: pid)
+        let known = Automation.windows(of: pid)
+        func focusClaudePageAndToggleDevTools() {
+            if let page = known.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
+                AXUIElementSetAttributeValue(page, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            Automation.press(Key.i, [.maskCommand, .maskAlternate], to: pid)
+        }
+        focusClaudePageAndToggleDevTools()
         var found: AXUIElement?
-        // Right after Claude starts, its first DevTools can take a while.
-        _ = await waitUntil(timeout: .seconds(20), interval: .milliseconds(50)) {
+        // Right after Claude starts, its first DevTools can take a while; retry ⌥⌘I once if ignored.
+        _ = await waitUntil(timeout: .seconds(3), interval: .milliseconds(50)) {
             found = Automation.windows(of: pid).first { window in
                 !known.contains { CFEqual($0, window) } && Automation.isDevTools(window)
             }
             return found != nil
+        }
+        if found == nil {
+            focusClaudePageAndToggleDevTools()
+            _ = await waitUntil(timeout: .seconds(17), interval: .milliseconds(50)) {
+                found = Automation.windows(of: pid).first { window in
+                    !known.contains { CFEqual($0, window) } && Automation.isDevTools(window)
+                }
+                return found != nil
+            }
         }
         guard let devTools = found else {
             message = "DevTools didn't open. Are mods turned on?"
