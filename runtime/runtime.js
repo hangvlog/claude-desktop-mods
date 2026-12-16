@@ -296,6 +296,68 @@ function claudeDesktopMods(mods, builtAt) {
     },
     title: (section) => section.querySelector("[data-group-name]") ?? section.querySelector("h3 button > span"),
     routines: () => document.querySelector('[data-select-domain="scheduled"]'),
+    recents() {
+      const isValidRecentsContainer = (el) => {
+        if (!el || el === document.body || el === document.documentElement) return false;
+        if (el.hasAttribute("data-group-section")) return false;
+        if (el.matches('[data-testid="sidebar-recents-placeholder"], [data-select-domain="scheduled"], .dframe-nav-scroll, .dframe-sidebar, [data-rs-panel], [data-ssg-summary]')) return false;
+        return true;
+      };
+      const containerFrom = (node) => {
+        if (!node) return null;
+        if (node.closest('[data-testid="sidebar-recents-placeholder"], [data-group-section], [data-select-domain="scheduled"]')) return null;
+        const grouped = node.closest('[class*="group/section"]');
+        if (isValidRecentsContainer(grouped)) return grouped;
+        const parent = node.parentElement;
+        return isValidRecentsContainer(parent) ? parent : null;
+      };
+      const candidates = [];
+      const seen = new Set();
+      const addCandidate = (el) => {
+        if (!el || seen.has(el) || !isValidRecentsContainer(el)) return;
+        seen.add(el);
+        candidates.push(el);
+      };
+      for (const anchor of document.querySelectorAll("[data-recents-list]")) {
+        if (anchor.closest('[data-testid="sidebar-recents-placeholder"]')) continue;
+        const inner = anchor.querySelector(':scope > [class*="group/section"]');
+        if (inner && !inner.querySelector("[data-group-section]")) addCandidate(inner);
+      }
+      for (const heading of document.querySelectorAll('[data-row-key="label:recents"]')) {
+        addCandidate(containerFrom(heading));
+      }
+      for (const showMore of document.querySelectorAll('[data-row-key="label:showmore:recents"]')) {
+        addCandidate(containerFrom(showMore));
+      }
+      for (const labelEl of document.querySelectorAll("[data-sidebar-group-label]")) {
+        if (labelEl.closest('[data-group-section], [data-select-domain="scheduled"], [data-testid="sidebar-recents-placeholder"]')) continue;
+        const text = (labelEl.querySelector("[data-group-name]")?.textContent ?? labelEl.textContent ?? "").trim().toLowerCase();
+        if (text === "recents" || text === "最近") addCandidate(containerFrom(labelEl));
+      }
+      const navScroll = document.querySelector(".dframe-nav-scroll");
+      if (navScroll) {
+        for (const el of navScroll.querySelectorAll('[class*="group/section"]')) {
+          if (el.querySelector('[data-row-key^="code:"]') && !el.querySelector("[data-group-section]")) {
+            addCandidate(el);
+          }
+        }
+      }
+      if (!candidates.length) return null;
+      // Claude mounts hidden Chat/Cowork tabs alongside Code; prefer the active Code container with code rows / visible geometry.
+      const score = (el) => {
+        let s = 0;
+        const codeRows = el.querySelectorAll('[data-row-key^="code:"]').length;
+        if (codeRows > 0) s += 1000 + Math.min(codeRows, 500);
+        if (el.closest('[data-kind="code"]')) s += 200;
+        if (el.closest("[data-recents-list]")?.hasAttribute("data-group-list")) s += 100;
+        const rect = el.getBoundingClientRect?.();
+        if (rect && rect.height > 0 && rect.width > 0) s += 50;
+        if (el.querySelector("[data-group-name]")) s += 10;
+        return s;
+      };
+      candidates.sort((a, b) => score(b) - score(a));
+      return candidates[0];
+    },
     isCustomGroup: (section) => Boolean(section.getAttribute("data-group-list")?.startsWith("cg-")),
     label(section) {
       const title = sidebar.title(section);

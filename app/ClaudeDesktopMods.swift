@@ -1265,6 +1265,7 @@ final class Model: ObservableObject {
             mods: window.__cdm?.mods ?? null,
             hasAssetsCache: Boolean(window.__cdmAssets && Object.values(window.__cdmAssets).some(m => m && Object.keys(m).length)),
             colorTabBlocks: document.querySelectorAll('[data-ct-section]').length,
+            colorTabs: window.__cdmColorTabsDebug?.() ?? null,
             summaryMounted: Boolean(summary),
             summaryHidden: summary ? summary.hidden : null,
             summaryParentClass: summary?.parentElement?.className?.slice?.(0, 80) || null,
@@ -3291,17 +3292,33 @@ private struct ColorTabsPreview: View {
     let mod: ModInfo
     let isDark: Bool
 
+    private func strSetting(_ key: String, fallback: String) -> String {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        let v = model.value(mod, spec) as? String ?? ""
+        return v.isEmpty ? fallback : v
+    }
+
+    private func boolSetting(_ key: String, fallback: Bool) -> Bool {
+        guard let spec = mod.settings.first(where: { $0.key == key }) else { return fallback }
+        return model.value(mod, spec) as? Bool ?? fallback
+    }
+
     var body: some View {
-        let animation: String = {
-            guard let spec = mod.settings.first(where: { $0.key == "runningAnimation" }) else { return "orbit" }
-            return model.value(mod, spec) as? String ?? "orbit"
-        }()
-        let accent = Color(hex: "#3DBE7A")
+        let animation = strSetting("runningAnimation", fallback: "orbit")
+        let recentsOn = boolSetting("recentsBlock", fallback: true)
+        let recentsHex = strSetting("recentsColor", fallback: "#6CC49B")
+        let recentsSoft = strSetting("recentsStyle", fallback: "soft") != "standard"
+        let projectHex = strSetting("defaultProjectColor", fallback: "#9AA3AE")
+
+        let accent = Color(hex: projectHex)
+        let recentsAccent = Color(hex: recentsHex)
         let surface = isDark ? Color(hex: "#191918") : Color(hex: "#F4F3EE")
         let surfaceBorder = isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)
         let baseText = isDark ? Color(hex: "#E6E4DD") : Color(hex: "#262522")
         let titleColor = baseText.blended(with: accent, fraction: 0.65)
         let softText = baseText.blended(with: accent, fraction: 0.25)
+        let recentsTitleColor = baseText.blended(with: recentsAccent, fraction: 0.65)
+        let recentsSoftText = baseText.blended(with: recentsAccent, fraction: 0.25)
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
@@ -3309,95 +3326,143 @@ private struct ColorTabsPreview: View {
             let radius: CGFloat = 12
             let bgAlpha = animation == "breathe" ? (0.11 + 0.13 * wave) : 0.11
 
-            ZStack {
-                RoundedRectangle(cornerRadius: radius)
-                    .fill(accent.opacity(bgAlpha))
-
-                if animation == "shimmer" {
-                    GeometryReader { geo in
-                        let sweep = fmod(t / 2.2, 1.0)
-                        let bandW = max(geo.size.width * 0.45, 50)
-                        let x = -bandW + (geo.size.width + bandW * 2) * sweep
-                        LinearGradient(colors: [.clear, accent.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: bandW)
-                            .offset(x: x)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: radius))
-                }
-
-                if animation == "bar" {
-                    GeometryReader { geo in
-                        let sweep = fmod(t / 1.6, 1.0)
-                        let barW = geo.size.width * 0.40
-                        let x = -barW + (geo.size.width + barW) * sweep
-                        LinearGradient(colors: [.clear, accent, .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: barW, height: 2)
-                            .position(x: x + barW / 2, y: geo.size.height - 1)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: radius))
-                }
-
-                if animation == "sparks" {
-                    SparksOverlay(color: accent, time: t, count: 16, radius: radius)
-                }
-
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(
-                        accent.opacity(animation == "pulse" ? (0.20 + 0.60 * wave) : 0.18),
-                        lineWidth: animation == "pulse" ? 1.5 : 1
-                    )
-
-                if animation == "orbit" {
-                    OrbitOverlay(color: accent, radius: radius, phase: t / 3.0, dashFraction: 0.22, lineWidth: 1.5)
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(accent.opacity(0.26))
-                                .frame(width: 22, height: 22)
-                            Image(systemName: "leaf.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(titleColor)
-                            if animation == "spinner" {
-                                OrbitOverlay(color: accent, radius: 7, phase: t / 1.1, dashFraction: 0.35, lineWidth: 1.5)
-                                    .frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 6) {
+                if recentsOn {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(recentsAccent.opacity(recentsSoft ? 0.20 : 0.26))
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "clock")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(recentsTitleColor)
                             }
-                            if animation == "dot" {
-                                Circle()
-                                    .fill(accent)
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: accent.opacity(0.7 * (1 - wave)), radius: CGFloat(4 * wave))
-                                    .offset(x: 10, y: -10)
+                            Text("Recents · 最近")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(recentsTitleColor)
+                            Spacer()
+                            HStack(spacing: 4) {
+                                Circle().fill(recentsAccent).frame(width: 7, height: 7)
+                                Text("配色")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(recentsTitleColor)
                             }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(recentsAccent.opacity(0.18), in: Capsule())
                         }
-                        Text("my-project")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(titleColor)
-                        Spacer()
-                        Text(animation)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(softText.opacity(0.7))
+                        HStack(spacing: 6) {
+                            Circle().fill(recentsSoftText.opacity(0.35)).frame(width: 5, height: 5)
+                            Text("最近的未分组对话")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(recentsSoftText.opacity(0.85))
+                        }
+                        .padding(.leading, 6)
                     }
-                    HStack(spacing: 6) {
-                        Circle().fill(accent).frame(width: 5, height: 5).opacity(0.4 + 0.6 * wave)
-                        Text("正在运行的示例会话")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(softText)
-                    }
-                    .padding(.leading, 6)
-                    HStack(spacing: 6) {
-                        Circle().fill(softText.opacity(0.3)).frame(width: 5, height: 5)
-                        Text("空闲的示例会话")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(softText.opacity(0.75))
-                    }
-                    .padding(.leading, 6)
+                    .padding(9)
+                    .background(recentsAccent.opacity(recentsSoft ? 0.07 : 0.11), in: RoundedRectangle(cornerRadius: radius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius)
+                            .strokeBorder(recentsAccent.opacity(recentsSoft ? 0.18 : 0.14), lineWidth: 1)
+                    )
                 }
-                .padding(10)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: radius)
+                        .fill(accent.opacity(bgAlpha))
+
+                    if animation == "shimmer" {
+                        GeometryReader { geo in
+                            let sweep = fmod(t / 2.2, 1.0)
+                            let bandW = max(geo.size.width * 0.45, 50)
+                            let x = -bandW + (geo.size.width + bandW * 2) * sweep
+                            LinearGradient(colors: [.clear, accent.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: bandW)
+                                .offset(x: x)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: radius))
+                    }
+
+                    if animation == "bar" {
+                        GeometryReader { geo in
+                            let sweep = fmod(t / 1.6, 1.0)
+                            let barW = geo.size.width * 0.40
+                            let x = -barW + (geo.size.width + barW) * sweep
+                            LinearGradient(colors: [.clear, accent, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: barW, height: 2)
+                                .position(x: x + barW / 2, y: geo.size.height - 1)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: radius))
+                    }
+
+                    if animation == "sparks" {
+                        SparksOverlay(color: accent, time: t, count: 16, radius: radius)
+                    }
+
+                    RoundedRectangle(cornerRadius: radius)
+                        .strokeBorder(
+                            accent.opacity(animation == "pulse" ? (0.20 + 0.60 * wave) : 0.18),
+                            lineWidth: animation == "pulse" ? 1.5 : 1
+                        )
+
+                    if animation == "orbit" {
+                        OrbitOverlay(color: accent, radius: radius, phase: t / 3.0, dashFraction: 0.22, lineWidth: 1.5)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(accent.opacity(0.26))
+                                    .frame(width: 22, height: 22)
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(titleColor)
+                                if animation == "spinner" {
+                                    OrbitOverlay(color: accent, radius: 7, phase: t / 1.1, dashFraction: 0.35, lineWidth: 1.5)
+                                        .frame(width: 26, height: 26)
+                                }
+                                if animation == "dot" {
+                                    Circle()
+                                        .fill(accent)
+                                        .frame(width: 6, height: 6)
+                                        .shadow(color: accent.opacity(0.7 * (1 - wave)), radius: CGFloat(4 * wave))
+                                        .offset(x: 10, y: -10)
+                                }
+                            }
+                            Text("my-project")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(titleColor)
+                            Spacer()
+                            Text(animation)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(softText.opacity(0.7))
+                        }
+                        HStack(spacing: 6) {
+                            Circle().fill(accent).frame(width: 5, height: 5).opacity(0.4 + 0.6 * wave)
+                            Text("正在运行的示例会话")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(softText)
+                        }
+                        .padding(.leading, 6)
+                        HStack(spacing: 6) {
+                            Circle().fill(softText.opacity(0.3)).frame(width: 5, height: 5)
+                            Text("空闲的示例会话")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(softText.opacity(0.75))
+                        }
+                        .padding(.leading, 6)
+                    }
+                    .padding(10)
+                }
+                .shadow(color: accent.opacity(animation == "pulse" ? 0.30 * wave : 0), radius: CGFloat(10 * wave))
+
+                Text("提示：在 Claude 侧边栏点击工作区图标或悬停标题「配色」，可单独或批量配置所有工作区颜色。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(baseText.opacity(0.55))
+                    .padding(.horizontal, 2)
             }
-            .shadow(color: accent.opacity(animation == "pulse" ? 0.30 * wave : 0), radius: CGFloat(10 * wave))
             .padding(8)
             .background(surface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(surfaceBorder))
