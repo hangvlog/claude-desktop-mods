@@ -34,8 +34,43 @@ function activate(api) {
   const ATTRIBUTES = [
     "data-ct-section", "data-ct-expanded", "data-ct-title", "data-ct-name", "data-ct-rows",
     "data-ct-running", "data-ct-routines", "data-ct-recents", "data-ct-soft", "data-ct-caption",
-    "data-ct-key", "data-ct-display",
+    "data-ct-key", "data-ct-display", "data-ct-status",
   ];
+  const STATUS_PALETTES = {
+    traffic: { running: "#38BDF8", background: "#9E8FB8", waiting: "#F59E0B", unread: "#22C55E", failed: "#EF4444" },
+    claude:  { running: "#D97757", background: "#B48EAD", waiting: "#EAB308", unread: "#4ADE80", failed: "#E05252" },
+    neon:    { running: "#00D4FF", background: "#C084FC", waiting: "#FFD60A", unread: "#00E676", failed: "#FF3B6B" },
+    soft:    { running: "#60A5FA", background: "#C4B5FD", waiting: "#FBBF24", unread: "#6EE7B7", failed: "#F87171" },
+  };
+  const ACTIVE_PRIORITY = ["failed", "waiting", "running", "background"];
+  const STATUS_LABELS = {
+    failed: "出错",
+    waiting: "等你",
+    running: "运行中",
+    background: "后台运行",
+    unread: "已完成",
+  };
+  const DONE_CHECK_SVG = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2.4 6.3 4.9 8.8 9.6 3.5"/></svg>`;
+  const DEFAULT_COLOR_BTN_TITLE = "修改工作区颜色与图标 · 管理全部工作区配色";
+
+  function readStatusColors(themeOverride) {
+    const liveTheme = themeOverride || window.__cdmSsgTheme;
+    if (liveTheme && liveTheme.colors && typeof liveTheme.colors === "object") {
+      return { ...STATUS_PALETTES.traffic, ...liveTheme.colors };
+    }
+    try {
+      const raw = JSON.parse(localStorage.getItem("cdm:session-status-glow:live-settings") || "null");
+      const s = raw?.settings || {};
+      const paletteName = s.palette && STATUS_PALETTES[s.palette] ? s.palette : "traffic";
+      const colors = { ...STATUS_PALETTES[paletteName] };
+      const rawBg = String(s.backgroundColor ?? "").trim();
+      if (HEX_RE.test(rawBg)) colors.background = rawBg;
+      return colors;
+    } catch {
+      return { ...STATUS_PALETTES.traffic };
+    }
+  }
+  let statusColors = readStatusColors();
   const LEADING_EMOJI = /^[^\p{L}\p{N}]+/u;
   const displayName = (label) => String(label || "").replace(LEADING_EMOJI, "").trim();
   const keyOf = (label) => displayName(label).toLowerCase();
@@ -248,17 +283,98 @@ function activate(api) {
     [data-ct-badge]:hover { background: color-mix(in srgb, var(--ct-accent) 40%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ct-accent) 50%, transparent); }
     [data-ct-badge] svg { width: 14px; height: 14px; }
 
-    /* Discoverable per-workspace color button on the header row: subtle dot at rest, crisp pill on hover. */
+    /* Per-workspace header right indicator & hover color button:
+       - Hidden completely when idle and not hovered.
+       - Shows status-synced blinking dot (running/waiting/failed/background) and/or steady green check (completed/unread) at rest.
+       - Transforms into crisp "配色" pill on header hover so workspace colors remain 1-click editable. */
+    @keyframes ct-btn-in {
+      from { opacity: 0; transform: translateX(2px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes ct-status-blink {
+      0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ct-active-color) 62%, transparent),
+                    0 0 7px color-mix(in srgb, var(--ct-active-color) 75%, transparent);
+      }
+      45% {
+        opacity: 0.22;
+        transform: scale(0.76);
+        box-shadow: 0 0 0 4.5px color-mix(in srgb, var(--ct-active-color) 0%, transparent),
+                    0 0 2px color-mix(in srgb, var(--ct-active-color) 18%, transparent);
+      }
+      62% {
+        opacity: 0.3;
+        transform: scale(0.82);
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ct-active-color) 0%, transparent);
+      }
+    }
+    @keyframes ct-status-blink-soft {
+      0%, 100% {
+        opacity: 0.95;
+        transform: scale(1);
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ct-active-color) 46%, transparent),
+                    0 0 5px color-mix(in srgb, var(--ct-active-color) 52%, transparent);
+      }
+      50% {
+        opacity: 0.28;
+        transform: scale(0.8);
+        box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--ct-active-color) 0%, transparent);
+      }
+    }
     [data-ct-color-btn] {
       all: unset; box-sizing: border-box;
-      display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
-      height: 20px; min-width: 20px; padding: 0 4px; margin-inline: 2px;
+      display: none; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
+      height: 20px; min-width: 20px; padding: 0 3px; margin-inline: 2px;
       border-radius: 999px; cursor: pointer;
       color: var(--ct-text); font-size: 11px; font-weight: 500; line-height: 1;
-      opacity: 0.65;
       transition: opacity 0.14s ease, background-color 0.14s ease, padding 0.14s ease, box-shadow 0.14s ease;
     }
+    [data-ct-color-btn][data-ct-has-status] {
+      display: inline-flex;
+      opacity: 1;
+    }
+    [data-ct-color-btn] [data-ct-status-wrap] {
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0;
+    }
+    [data-ct-color-btn] [data-ct-live-dot] {
+      display: none;
+      width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+      background: var(--ct-active-color, #38BDF8);
+      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ct-active-color, #38BDF8) 32%, transparent);
+    }
+    [data-ct-color-btn][data-ct-active-state] [data-ct-live-dot] {
+      display: inline-block;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ct-color-btn][data-ct-active-state="running"] [data-ct-live-dot] {
+        animation: ct-status-blink 1.25s ease-in-out infinite;
+      }
+      [data-ct-color-btn][data-ct-active-state="failed"] [data-ct-live-dot] {
+        animation: ct-status-blink 1.05s ease-in-out infinite;
+      }
+      [data-ct-color-btn][data-ct-active-state="waiting"] [data-ct-live-dot] {
+        animation: ct-status-blink 1.35s ease-in-out infinite;
+      }
+      [data-ct-color-btn][data-ct-active-state="background"] [data-ct-live-dot] {
+        animation: ct-status-blink-soft 1.75s ease-in-out infinite;
+      }
+    }
+    [data-ct-color-btn] [data-ct-done-mark] {
+      display: none; align-items: center; justify-content: center; flex-shrink: 0;
+      width: 15px; height: 15px; border-radius: 50%;
+      color: var(--ct-done-color, #22C55E);
+      background: color-mix(in srgb, var(--ct-done-color, #22C55E) 18%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-done-color, #22C55E) 52%, transparent),
+                  0 0 5px color-mix(in srgb, var(--ct-done-color, #22C55E) 22%, transparent);
+    }
+    [data-ct-color-btn] [data-ct-done-mark] svg { width: 10px; height: 10px; }
+    [data-ct-color-btn][data-ct-has-done] [data-ct-done-mark] {
+      display: inline-flex;
+    }
     [data-ct-color-btn] [data-ct-dot] {
+      display: none;
       width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
       background: var(--ct-accent);
       box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ct-accent) 34%, transparent);
@@ -267,11 +383,25 @@ function activate(api) {
     [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn],
     [data-ct-color-btn]:hover,
     [data-ct-color-btn]:focus-visible {
+      display: inline-flex;
       opacity: 1;
       padding: 0 7px 0 5px;
       background: color-mix(in srgb, var(--ct-accent) 18%, transparent);
       box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 36%, transparent);
     }
+    @media (prefers-reduced-motion: no-preference) {
+      [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn],
+      [data-ct-color-btn]:hover,
+      [data-ct-color-btn]:focus-visible {
+        animation: ct-btn-in 120ms ease-out;
+      }
+    }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn] [data-ct-status-wrap],
+    [data-ct-color-btn]:hover [data-ct-status-wrap],
+    [data-ct-color-btn]:focus-visible [data-ct-status-wrap] { display: none; }
+    [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn] [data-ct-dot],
+    [data-ct-color-btn]:hover [data-ct-dot],
+    [data-ct-color-btn]:focus-visible [data-ct-dot] { display: inline-block; }
     [data-ct-section] [data-sidebar-group-label]:hover [data-ct-color-btn] [data-ct-btn-label],
     [data-ct-color-btn]:hover [data-ct-btn-label],
     [data-ct-color-btn]:focus-visible [data-ct-btn-label] { display: inline; }
@@ -490,8 +620,8 @@ function activate(api) {
         colorBtn = document.createElement("button");
         colorBtn.type = "button";
         colorBtn.setAttribute("data-ct-color-btn", "");
-        colorBtn.title = "修改工作区颜色与图标 · 管理全部工作区配色";
-        colorBtn.innerHTML = `<span data-ct-dot></span><span data-ct-btn-label>配色</span>`;
+        colorBtn.title = DEFAULT_COLOR_BTN_TITLE;
+        colorBtn.innerHTML = `<span data-ct-status-wrap aria-hidden="true"><span data-ct-live-dot></span><span data-ct-done-mark>${DONE_CHECK_SVG}</span></span><span data-ct-dot></span><span data-ct-btn-label>配色</span>`;
         bindPickerTrigger(colorBtn, section);
         // Place as a direct child of headerRow (never inside <button data-group-toggle>) before trailing actions.
         const toggleBtn = title.closest("button");
@@ -504,6 +634,86 @@ function activate(api) {
           headerRow.appendChild(colorBtn);
         }
       }
+    }
+  }
+
+  function computeSectionStatus(section) {
+    const counts = { failed: 0, waiting: 0, running: 0, background: 0, unread: 0 };
+    const rows = sidebar.rows(section);
+    if (rows.length > 0) {
+      for (const row of rows) {
+        const st = sidebar.rowState(row);
+        if (st && st in counts) counts[st] += 1;
+      }
+    } else {
+      // Fallback when a section is collapsed and React unmounts its child rows,
+      // while keeping Claude's native attention / tab-dot marker on the header.
+      for (const el of section.querySelectorAll('[data-attention], [class*="df-tab-dot-"]')) {
+        let st = null;
+        const att = el.getAttribute("data-attention");
+        if (att === "failed" || att === "error") st = "failed";
+        else if (att === "needs_input" || att === "waiting" || att === "approval" || att === "question") st = "waiting";
+        else if (att === "working" || att === "running") st = "running";
+        else if (att === "unread") st = "unread";
+        if (!st) {
+          const cls = typeof el.className === "string" ? el.className : (el.getAttribute("class") || "");
+          if (/df-tab-dot-(?:error|failed)/.test(cls)) st = "failed";
+          else if (/df-tab-dot-(?:waiting|attention|needs-input)/.test(cls)) st = "waiting";
+          else if (cls.includes("df-tab-dot-running")) st = "running";
+          else if (cls.includes("df-tab-dot-unread")) st = "unread";
+        }
+        if (st) counts[st] += 1;
+      }
+    }
+    const activeState = ACTIVE_PRIORITY.find((st) => counts[st] > 0) || "";
+    const hasUnread = counts.unread > 0;
+    return { counts, activeState, hasUnread, hasAny: Boolean(activeState || hasUnread) };
+  }
+
+  function formatStatusTitle(counts) {
+    const parts = [];
+    for (const key of ["failed", "waiting", "running", "background", "unread"]) {
+      if (counts[key] > 0) parts.push(`${STATUS_LABELS[key]} ${counts[key]}`);
+    }
+    return parts.length ? `${parts.join(" · ")} · 点击修改工作区配色` : DEFAULT_COLOR_BTN_TITLE;
+  }
+
+  function updateSectionStatus(section) {
+    if (!section) return;
+    const status = computeSectionStatus(section);
+    const activeColor = status.activeState ? (statusColors[status.activeState] || STATUS_PALETTES.traffic[status.activeState]) : "";
+    const doneColor = statusColors.unread || STATUS_PALETTES.traffic.unread;
+    const summaryState = status.activeState || (status.hasUnread ? "unread" : "");
+    if (summaryState) section.setAttribute("data-ct-status", summaryState);
+    else section.removeAttribute("data-ct-status");
+
+    const colorBtn = section.querySelector("[data-ct-color-btn]");
+    if (!colorBtn) return;
+    const sig = `${status.activeState}|${status.hasUnread ? 1 : 0}|${status.counts.failed},${status.counts.waiting},${status.counts.running},${status.counts.background},${status.counts.unread}|${activeColor}|${doneColor}`;
+    if (colorBtn.dataset.ctStatusSig === sig) return;
+    colorBtn.dataset.ctStatusSig = sig;
+
+    colorBtn.toggleAttribute("data-ct-has-status", status.hasAny);
+    if (status.activeState) {
+      colorBtn.setAttribute("data-ct-active-state", status.activeState);
+      colorBtn.style.setProperty("--ct-active-color", activeColor);
+    } else {
+      colorBtn.removeAttribute("data-ct-active-state");
+      colorBtn.style.removeProperty("--ct-active-color");
+    }
+    colorBtn.toggleAttribute("data-ct-has-done", status.hasUnread);
+    if (status.hasUnread) {
+      colorBtn.style.setProperty("--ct-done-color", doneColor);
+    } else {
+      colorBtn.style.removeProperty("--ct-done-color");
+    }
+    colorBtn.title = formatStatusTitle(status.counts);
+  }
+
+  function refreshStatuses() {
+    if (document.hidden) return;
+    for (const section of document.querySelectorAll("[data-ct-section]")) {
+      updateSectionStatus(section);
     }
   }
 
@@ -557,6 +767,7 @@ function activate(api) {
     section.toggleAttribute("data-ct-running", sidebar.isRunning(section));
     section.style.setProperty("--ct-accent", look.color);
     decorateTitle(section, look.icon, displayLabel);
+    updateSectionStatus(section);
     limitRows(section, storageName);
     if (ANIMATION === "orbit") updateOrbit(section, storageName);
     if (ANIMATION === "sparks") updateSparks(section);
@@ -650,6 +861,7 @@ function activate(api) {
           stale.removeAttribute("data-ct-section");
           stale.removeAttribute("data-ct-key");
           stale.removeAttribute("data-ct-display");
+          stale.removeAttribute("data-ct-status");
           stale.style.removeProperty("--ct-accent");
           stale.querySelectorAll("[data-ct-badge], [data-ct-color-btn], [data-ct-more], [data-ct-orbit], [data-ct-sparks]").forEach((el) => el.remove());
         }
@@ -1069,32 +1281,49 @@ function activate(api) {
     const workspaces = collectWorkspaces();
     return {
       ok: true,
-      version: "1.6.0",
+      version: "1.6.1",
       recentsEnabled: RECENTS_BLOCK,
       recentsSoft: RECENTS_SOFT,
       defaultProjectColor: PROJECT_LOOK.color,
       recentsDefaultColor: RECENTS_LOOK.color,
       routinesDefaultColor: ROUTINES_LOOK.color,
+      statusColors: { ...statusColors },
       totalBlocks: document.querySelectorAll("[data-ct-section]").length,
       colorBtnCount: document.querySelectorAll("[data-ct-color-btn]").length,
+      activeStatusCount: document.querySelectorAll("[data-ct-color-btn][data-ct-has-status]").length,
       hasRecentsBlock: Boolean(recentsEl),
       recentsAccent: recentsEl?.style.getPropertyValue("--ct-accent") || null,
       recentsTitle: recentsEl?.getAttribute("data-ct-display") || null,
       recentsRows: recentsEl ? sidebar.rows(recentsEl).length : 0,
       customizedCount: workspaces.filter((w) => w.customized).length,
-      workspaces: workspaces.map((w) => ({
-        name: w.storageName,
-        display: w.displayLabel,
-        kind: w.kind,
-        color: w.color,
-        icon: w.icon,
-        customized: w.customized,
-      })),
+      workspaces: workspaces.map((w) => {
+        const st = computeSectionStatus(w.section);
+        return {
+          name: w.storageName,
+          display: w.displayLabel,
+          kind: w.kind,
+          color: w.color,
+          icon: w.icon,
+          customized: w.customized,
+          activeState: st.activeState || null,
+          hasUnread: st.hasUnread,
+          counts: st.counts,
+        };
+      }),
     };
   };
 
+  function onSsgThemeChanged(event) {
+    statusColors = readStatusColors(event?.detail);
+    refreshStatuses();
+  }
+  window.addEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
+  const statusPoll = setInterval(refreshStatuses, 2000);
+
   api.watch(apply);
   api.onCleanup(() => {
+    clearInterval(statusPoll);
+    window.removeEventListener("cdm:ssg-theme-changed", onSsgThemeChanged);
     cancelAnimationFrame(orbitFrame);
     closePicker();
     delete window.__cdmColorTabsDebug;
