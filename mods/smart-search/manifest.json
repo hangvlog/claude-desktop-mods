@@ -1,7 +1,7 @@
 {
   "id": "smart-search",
   "name": "增强搜索 (Smart Search)",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "description": "为 Claude Code 提供增强搜索与跨会话消息历史时间线：支持原生后端时间窗过滤（1 天 / 2 天 / 3 天 / 7 天 / 30 天 / 全部）与跨窗增量缓存、仅搜用户消息去噪、定时任务对话与报告全检索、按项目筛选与复制的消息时间线，以及一键跳转高亮。",
   "author": "hangvlog",
   "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },

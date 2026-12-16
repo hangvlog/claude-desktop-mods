@@ -1,7 +1,7 @@
 {
   "id": "session-status-glow",
   "name": "会话状态光效 (Session Status Glow)",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "按会话实时状态（运行中 / 后台命令 / 等你 / 未读 / 出错）着行级色并附带独立动效；内置优先级收件箱快捷键（按 出错 → 等你 → 未读 → 运行中 → 后台 顺序切换并精准定位到最新提问）、侧边栏顶部吸顶状态汇总条、耗时标尺、最后活跃时间标签与已读历史记录。",
   "author": "imfangs",
   "icon": { "symbol": "sparkles", "color": "#38BDF8" },

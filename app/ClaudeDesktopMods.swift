@@ -386,9 +386,9 @@ extension Color {
 }
 
 enum Tab: String, CaseIterable, Identifiable {
-    case installed = "Installed"
-    case catalog = "Catalog"
-    case settings = "Settings"
+    case installed = "已安装"
+    case catalog = "Mod 目录"
+    case settings = "设置"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -679,7 +679,7 @@ final class Model: ObservableObject {
         var acked = false
         var stepLog = "start"
 
-        let sent = await inDevTools("Applying settings…") { pid, devTools in
+        let sent = await inDevTools("正在应用设置…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             stepLog = console.detail
             guard console.ok else { return false }
@@ -739,7 +739,7 @@ final class Model: ObservableObject {
         Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
         guard sent, acked else {
             log("Apply live settings failed [\(stepLog)]")
-            message = "Couldn't apply settings. Try Hot reload."
+            message = "无法即时应用设置，请尝试热重载。"
             return
         }
         selfXssCleared = true
@@ -749,7 +749,7 @@ final class Model: ObservableObject {
         for id in changes.keys { applied[id] = current[id] }
         appliedSettings["mods"] = applied
         log("Applied live settings: \(changes.keys.sorted().joined(separator: ", "))")
-        message = "Applied in Claude."
+        message = "已在 Claude 中即时生效。"
     }
 
     /// Whether hot reload can inject the latest bundle directly into the running Claude window.
@@ -813,11 +813,11 @@ final class Model: ObservableObject {
     /// the running Claude Desktop window without restarting Claude or interrupting active sessions.
     func hotReloadMods() async {
         guard developerMode else {
-            message = "Turn on Developer Mode once (Restart Claude) before hot reloading."
+            message = "请先开启一次开发者模式（重启 Claude）再使用热重载。"
             return
         }
         guard claudeRunning else {
-            message = "Open Claude first."
+            message = "请先打开 Claude。"
             return
         }
         loadMods()
@@ -835,7 +835,7 @@ final class Model: ObservableObject {
                 let ok = await hotReloadIncrementalAll(enabledMods)
                 if ok { return }
             }
-            busy = "Bundling mods…"
+            busy = "正在打包 Mod…"
             // Always use the compact JS bundle (~68 KB) for top-level DevTools Console execution
             // (zero eval -> bypasses page CSP), and prime large JSON assets once via JSON.parse.
             let buildOutput = await runScript("install.py", arguments: ["--hot-bundle"])
@@ -844,7 +844,7 @@ final class Model: ObservableObject {
                   let text = try? String(contentsOf: bundleURL, encoding: .utf8),
                   !text.isEmpty else {
                 busy = nil
-                message = buildOutput == "Done." ? "Couldn't read built bundle." : buildOutput
+                message = buildOutput == "Done." ? "无法读取打包产物。" : buildOutput
                 return
             }
             bundleText = text
@@ -865,7 +865,7 @@ final class Model: ObservableObject {
         var execError: String?
         let sentinel = "__CDM_RELOAD_SENTINEL__"
 
-        let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
+        let sent = await inDevTools("正在热重载 Mod…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             stepLog = console.detail
             guard console.ok else { return false }
@@ -1041,7 +1041,7 @@ final class Model: ObservableObject {
 
         Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
         guard sent, let confirmed = verifiedMods else {
-            if let execError { message = "Hot reload error: \(execError.prefix(120))" }
+            if let execError { message = "热重载出错：\(execError.prefix(120))" }
             log("Hot reload failed: \(message ?? "unknown") [\(stepLog)]")
             return
         }
@@ -1063,14 +1063,14 @@ final class Model: ObservableObject {
         let kb = (bundleText?.utf8.count ?? 0) / 1024
         log("Hot-reloaded mods (\(mode), \(kb) KB): \(confirmed.joined(separator: ", "))")
         message = bundleText == nil
-            ? "Mods stopped in Claude (no restart)."
-            : "Hot-reloaded in Claude (\(kb) KB, no restart)."
+            ? "已停止 Claude 中的 Mod（免重启）。"
+            : "已在 Claude 中热重载（\(kb) KB，免重启）。"
     }
 
     /// Re-initializes runtime v2 (~20 KB) and loads each enabled mod individually (~12-130 KB each)
     /// inside a single DevTools session so full hot reload stays fast without giant monolithic pastes.
     private func hotReloadIncrementalAll(_ enabledMods: [ModInfo]) async -> Bool {
-        busy = "Bundling runtime & mods…"
+        busy = "正在打包运行时与 Mod…"
         let rtBuild = await runScript("install.py", arguments: ["--hot-runtime"])
         let rtURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-runtime.js")
         guard rtBuild == "Done.",
@@ -1100,7 +1100,7 @@ final class Model: ObservableObject {
         var loaded: [String] = []
         let sentinel = "__CDM_INC_SENTINEL__"
 
-        let sent = await inDevTools("Hot-reloading mods…") { pid, devTools in
+        let sent = await inDevTools("正在热重载 Mod…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             guard console.ok else { return false }
 
@@ -1170,7 +1170,7 @@ final class Model: ObservableObject {
         needsPersistOnQuit = true
         let kb = max(1, totalBytes / 1024)
         log("Hot-reloaded mods (incremental, \(kb) KB): \(loaded.joined(separator: ", "))")
-        message = "Hot-reloaded \(loaded.count) mods (incremental, no restart)."
+        message = "已增量热重载 \(loaded.count) 个 Mod（免重启）。"
         return true
     }
 
@@ -1178,24 +1178,24 @@ final class Model: ObservableObject {
     /// window.__cdm.upsertMod / removeMod without restarting other running mods.
     func hotReloadSingleMod(_ modId: String) async {
         guard developerMode else {
-            message = "Turn on Developer Mode once (Restart Claude) before hot reloading."
+            message = "请先开启一次开发者模式（重启 Claude）再使用热重载。"
             return
         }
         guard claudeRunning else {
-            message = "Open Claude first."
+            message = "请先打开 Claude。"
             return
         }
         loadMods()
         save()
 
-        busy = "Bundling \(modId)…"
+        busy = "正在打包 \(modId)…"
         let buildOutput = await runScript("install.py", arguments: ["--hot-mod", modId])
         let bundleURL = URL(fileURLWithPath: repoPath).appendingPathComponent("dist/cdm-mod-\(modId).js")
         guard buildOutput == "Done.",
               let code = try? String(contentsOf: bundleURL, encoding: .utf8),
               !code.isEmpty else {
             busy = nil
-            message = buildOutput == "Done." ? "Couldn't read single-mod bundle." : buildOutput
+            message = buildOutput == "Done." ? "无法读取单 Mod 打包产物。" : buildOutput
             log("Hot reload failed: \(message ?? "unknown") [single-build:\(modId)]")
             return
         }
@@ -1207,7 +1207,7 @@ final class Model: ObservableObject {
         var stepLog = "single(\(modId))"
         let sentinel = "__CDM_SINGLE_SENTINEL__"
 
-        let sent = await inDevTools("Hot-reloading \(modId)…") { pid, devTools in
+        let sent = await inDevTools("正在热重载 \(modId)…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             stepLog += " -> \(console.detail)"
             guard console.ok else { return false }
@@ -1260,7 +1260,7 @@ final class Model: ObservableObject {
 
         Automation.bringToFront(ProcessInfo.processInfo.processIdentifier)
         guard sent, let confirmed = verifiedMods else {
-            if let execError { message = "Hot reload error: \(execError.prefix(120))" }
+            if let execError { message = "热重载出错：\(execError.prefix(120))" }
             log("Hot reload failed: \(message ?? "unknown") [\(stepLog)]")
             return
         }
@@ -1276,7 +1276,7 @@ final class Model: ObservableObject {
         needsPersistOnQuit = true
         let kb = max(1, code.utf8.count / 1024)
         log("Hot-reloaded mod \(modId) (\(kb) KB): \(confirmed.joined(separator: ", "))")
-        message = "Hot-reloaded \(modId) (\(kb) KB, no restart)."
+        message = "已热重载 \(modId)（\(kb) KB，免重启）。"
     }
 
     /// Reads live runtime/mod DOM state out of Claude's DevTools Console into /tmp/cdm-verify.json
@@ -1373,7 +1373,7 @@ final class Model: ObservableObject {
         let prevFront = NSWorkspace.shared.frontmostApplication
         let needUnlock = !selfXssCleared
 
-        let sent = await inDevTools("Verifying live mods…") { pid, devTools in
+        let sent = await inDevTools("正在验证真机状态…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             guard console.ok else { return false }
 
@@ -1459,7 +1459,7 @@ final class Model: ObservableObject {
         let pasteSnapshot = PasteboardSnapshot.capture()
         var captured: String?
         let sentinel = "__CDM_IMPORT_SENTINEL__"
-        let sent = await inDevTools("Importing Topics…") { pid, devTools in
+        let sent = await inDevTools("正在导入 Topics…") { pid, devTools in
             let console = await focusDevToolsConsole(pid: pid, devTools: devTools)
             guard console.ok else { return false }
             let pb = NSPasteboard.general
@@ -1539,7 +1539,7 @@ final class Model: ObservableObject {
         checkingForUpdates = true
         defer { checkingForUpdates = false }
         guard await git("fetch", "--quiet") != nil else {
-            message = "Couldn't check for updates. Are you online?"
+            message = "无法检查更新，请检查网络连接。"
             return
         }
         var found: [String: String] = [:], notes: [String: String] = [:]
@@ -1573,12 +1573,12 @@ final class Model: ObservableObject {
 
     /// Pulls the repository: every mod's update and the catalog's new mods at once.
     func update() async {
-        busy = "Updating…"
+        busy = "正在更新…"
         message = nil
         let pulled = await git("pull", "--ff-only", "--quiet") != nil
         busy = nil
         guard pulled else {
-            message = "Couldn't update: the folder has changes of its own. Run git pull in Terminal."
+            message = "无法更新：本地仓库存在未提交改动，请在终端执行 git pull。"
             return
         }
         loadMods()
@@ -1593,16 +1593,16 @@ final class Model: ObservableObject {
 
     /// Pulls, then rebuilds this app with app/build.py and reopens it.
     func updateApp() async {
-        busy = "Updating the app…"
+        busy = "正在更新应用…"
         message = nil
         guard await git("pull", "--ff-only", "--quiet") != nil else {
             busy = nil
-            message = "Couldn't update: the folder has changes of its own. Run git pull in Terminal."
+            message = "无法更新：本地仓库存在未提交改动，请在终端执行 git pull。"
             return
         }
         guard let python else {
             busy = nil
-            message = "Python 3 wasn't found."
+            message = "未找到 Python 3。"
             return
         }
         // build.py won't replace a running app, so a shell waits for this one to quit first.
@@ -1621,7 +1621,7 @@ final class Model: ObservableObject {
             NSApp.terminate(nil)
         } catch {
             busy = nil
-            message = "Couldn't update the app: \(error.localizedDescription)"
+            message = "无法更新应用：\(error.localizedDescription)"
         }
     }
 
@@ -1635,7 +1635,7 @@ final class Model: ObservableObject {
     // MARK: Actions
 
     func setEnabled(_ on: Bool) async {
-        busy = on ? "Turning on mods…" : "Turning off mods…"
+        busy = on ? "正在开启 Mod…" : "正在关闭 Mod…"
         message = nil
         needsPersistOnQuit = false
         hotLoadedVersions = nil
@@ -1643,11 +1643,11 @@ final class Model: ObservableObject {
         await quitClaude()
         // The scripts write Claude's settings while it's closed, then reopen it.
         let output = await runScript(on ? "install.py" : "uninstall.py")
-        if busy?.hasPrefix("Turning") == true { busy = nil }
+        if busy == "正在开启 Mod…" || busy == "正在关闭 Mod…" { busy = nil }
         loadMods()
         refresh()
         appliedSettings = on ? modSettings : [:]
-        if busy == nil, message == nil { message = output }
+        if busy == nil, message == nil { message = output == "Done." ? "已完成。" : output }
     }
 
     /// Removes Claude Desktop Mods and nothing of Claude's own: uninstall.py takes the
@@ -1663,7 +1663,7 @@ final class Model: ObservableObject {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            message = "Couldn't change Open at login: \(error.localizedDescription)"
+            message = "无法更改登录时启动设置：\(error.localizedDescription)"
         }
         refresh()
     }
@@ -1697,7 +1697,7 @@ final class Model: ObservableObject {
         guard let pid = claude?.processIdentifier else { return }
         waitingForPage = true
         defer { waitingForPage = false }
-        busy = "Waiting for Claude to open…"
+        busy = "等待 Claude 启动…"
         let windowShown = await waitUntil(timeout: .seconds(30)) { !Automation.windowTitles(of: pid).isEmpty }
         log(windowShown ? "Claude's window is up" : "No Claude window after 30 s")
         // On all through the launch: a page keeps one Accessibility element, so a new element
@@ -1827,7 +1827,7 @@ final class Model: ObservableObject {
     }
 
     func applyMods() async {
-        ranMods = await inDevTools("Running mods…") { pid, devTools in
+        ranMods = await inDevTools("正在运行 Mod…") { pid, devTools in
             for attempt in 1...2 {
                 if attempt > 1 || !Automation.isFocused(devTools, of: pid) {
                     Automation.focusWindow(devTools)
@@ -1850,18 +1850,18 @@ final class Model: ObservableObject {
         }
         if ranMods {
             hotAssetsPrimed = true
-            message = "Mods running."
+            message = "Mod 已运行。"
         }
     }
 
     /// Opens Claude's DevTools tucked off-screen, runs `steps` in it, then closes it.
     private func inDevTools(_ status: String, _ steps: (pid_t, AXUIElement) async -> Bool) async -> Bool {
         guard Automation.isAllowed else {
-            message = "Allow Claude Desktop Mods in Accessibility first."
+            message = "请先在系统「辅助功能」中允许 Claude Desktop Mods。"
             return false
         }
         guard let claude else {
-            message = "Open Claude first."
+            message = "请先打开 Claude。"
             return false
         }
         let pid = claude.processIdentifier
@@ -1949,8 +1949,8 @@ final class Model: ObservableObject {
             let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"
             log("inDevTools failed: frontmost=\(frontID), windows=\(Automation.windowTitles(of: pid)), pageFound=\(claudePageEl != nil), devMode=\(developerMode)")
             message = developerMode
-                ? "DevTools didn't open (Claude window wasn't focused). Bring Claude to front and retry."
-                : "DevTools didn't open. Are mods turned on?"
+                ? "未能打开 DevTools（Claude 窗口未聚焦），请切到 Claude 前台后重试。"
+                : "未能打开 DevTools，请确认已开启 Mod。"
             return false
         }
         Automation.tuckAway(devTools)
@@ -1968,7 +1968,7 @@ final class Model: ObservableObject {
         // Lets DevTools hand the code to the page before its window goes.
         try? await Task.sleep(for: .milliseconds(300))
         Automation.close(devTools)
-        if !done { message = "DevTools didn't respond. Try again." }
+        if !done { message = "DevTools 未响应，请重试。" }
         return done
     }
 
@@ -1976,7 +1976,7 @@ final class Model: ObservableObject {
         guard let claude else { return }
         claude.terminate()
         if !(await waitUntil(timeout: .seconds(20)) { claude.isTerminated }) {
-            busy = "Quit Claude to continue…"
+            busy = "请先退出 Claude 以继续…"
             _ = await waitUntil(timeout: .seconds(600)) { claude.isTerminated }
         }
     }
@@ -2004,7 +2004,7 @@ final class Model: ObservableObject {
     }
 
     private func runScript(_ name: String, arguments: [String] = []) async -> String {
-        guard let python else { return "Python 3 wasn't found." }
+        guard let python else { return "未找到 Python 3。" }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         process.arguments = [(repoPath as NSString).appendingPathComponent(name)] + arguments
@@ -2178,7 +2178,7 @@ struct InstalledRow: View {
                     ModTitle(mod: mod, update: model.updates[mod.id])
                     Spacer(minLength: 8)
                     if model.updates[mod.id] != nil {
-                        Button("Update") { Task { await model.update() } }
+                        Button("更新") { Task { await model.update() } }
                             .buttonStyle(AppButtonStyle())
                             .disabled(model.busy != nil)
                     }
@@ -2194,7 +2194,7 @@ struct InstalledRow: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Settings")
+                        .help("设置")
                     }
                     Switch(isOn: Binding(get: { model.isOn(mod) }, set: { model.setOn(mod, $0) }))
                 }
@@ -2206,13 +2206,13 @@ struct InstalledRow: View {
                         SettingRow(mod: mod, spec: spec)
                     }
                     HStack {
-                        Text("By \(mod.author)").font(.system(size: 12)).foregroundStyle(Color.muted)
+                        Text("作者：\(mod.author)").font(.system(size: 12)).foregroundStyle(Color.muted)
                         Spacer()
                         Button {
                             model.openSettings = nil
                             model.remove(mod)
                         } label: {
-                            Label("Remove", systemImage: "trash")
+                            Label("移除", systemImage: "trash")
                         }
                         .buttonStyle(AppButtonStyle(destructive: true))
                     }
@@ -2380,7 +2380,7 @@ private struct ColorSettingControl: View {
             ColorPicker("", selection: colorBinding, supportsOpacity: false)
                 .labelsHidden()
                 .frame(width: 28, height: 22)
-                .help("Pick any custom color")
+                .help("选择任意自定义颜色")
 
             Text(value.isEmpty ? "跟随配色" : value.uppercased())
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -2398,7 +2398,7 @@ private struct ColorSettingControl: View {
                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .help(defaultValue.isEmpty ? "Reset to palette default" : "Reset to \(defaultValue)")
+                .help(defaultValue.isEmpty ? "恢复调色板默认" : "恢复默认色 \(defaultValue)")
             }
         }
     }
@@ -2630,7 +2630,7 @@ struct ShortcutRecorder: View {
     var onRemove: (() -> Void)? = nil
     var onCancelEmpty: (() -> Void)? = nil
     @State private var recording = false
-    @State private var promptText = "Press shortcut…"
+    @State private var promptText = "按下快捷键…"
     @State private var monitor: Any?
     @State private var pendingModDown: (keyCode: UInt16, webCode: String, dirty: Bool)?
     @State private var waitingDoubleCode: String?
@@ -2648,7 +2648,7 @@ struct ShortcutRecorder: View {
                     startRecording()
                 }
             } label: {
-                Text(recording ? promptText : (label.isEmpty ? "Off · 点击录制" : label))
+                Text(recording ? promptText : (label.isEmpty ? "关闭 · 点击录制" : label))
                     .font(.system(size: 12, weight: .medium, design: recording ? .default : .monospaced))
                     .foregroundStyle(recording ? Color.accent : (label.isEmpty ? Color.muted : Color.primary))
                     .padding(.horizontal, 10)
@@ -2693,7 +2693,7 @@ struct ShortcutRecorder: View {
     private func startRecording() {
         stopRecording()
         recording = true
-        promptText = "Press shortcut…"
+        promptText = "按下快捷键…"
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             if event.type == .keyDown {
                 cancelPendingSolo()
@@ -2763,7 +2763,7 @@ struct ShortcutRecorder: View {
         cancelPendingSolo()
         pendingModDown = nil
         recording = false
-        promptText = "Press shortcut…"
+        promptText = "按下快捷键…"
         if let m = monitor {
             NSEvent.removeMonitor(m)
             monitor = nil
@@ -2872,15 +2872,15 @@ struct ModPreviewCard: View {
 
     @ViewBuilder var body: some View {
         if mod.id == "session-status-glow" {
-            previewWrapper(title: "Live preview · 实时状态预览") {
+            previewWrapper(title: "实时状态预览") {
                 SessionStatusGlowPreview(mod: mod, isDark: isDarkSurface)
             }
         } else if mod.id == "color-tabs" {
-            previewWrapper(title: "Live preview · 项目块动效预览") {
+            previewWrapper(title: "项目块动效预览") {
                 ColorTabsPreview(mod: mod, isDark: isDarkSurface)
             }
         } else if mod.id == "topic-board" {
-            previewWrapper(title: "Live preview · Topic 关注面板预览") {
+            previewWrapper(title: "Topic 关注面板预览") {
                 TopicBoardPreview(mod: mod, isDark: isDarkSurface)
             }
         }
@@ -2908,7 +2908,7 @@ struct ModPreviewCard: View {
                     .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
-                .help("Toggle preview sidebar background")
+                .help("切换预览底色")
             }
             content()
         }
@@ -3081,7 +3081,7 @@ private struct SessionStatusGlowPreview: View {
                     Image(systemName: "folder")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(mutedText)
-                    Text("workspace")
+                    Text("工作区")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(mutedText)
                     Spacer()
@@ -3521,7 +3521,7 @@ private struct ColorTabsPreview: View {
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(recentsTitleColor)
                             }
-                            Text("Recents · 最近")
+                            Text("最近")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(recentsTitleColor)
                             Spacer()
@@ -3614,7 +3614,7 @@ private struct ColorTabsPreview: View {
                                         .offset(x: 10, y: -10)
                                 }
                             }
-                            Text("my-project")
+                            Text("示例项目")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(titleColor)
                             Spacer()
@@ -3820,16 +3820,16 @@ struct ContentView: View {
         }
         .background(Color.canvas)
         .alert(
-            "Turn off Claude Desktop Mods?",
+            "关闭 Claude Desktop Mods？",
             isPresented: Binding(get: { model.pendingEnabled == false }, set: { if !$0 { model.pendingEnabled = nil } })
         ) {
-            Button("Restart Claude") {
+            Button("重启 Claude") {
                 model.pendingEnabled = nil
                 Task { await model.setEnabled(false) }
             }
-            Button("Cancel", role: .cancel) { model.pendingEnabled = nil }
+            Button("取消", role: .cancel) { model.pendingEnabled = nil }
         } message: {
-            Text("Claude quits and reopens without mods. Your installed mods and their settings are kept.")
+            Text("Claude 将退出并在不加载 Mod 的状态下重新打开。你已安装的 Mod 及其设置都会保留。")
         }
     }
 
@@ -3859,7 +3859,7 @@ struct ContentView: View {
                         Text(tab.rawValue)
                         Spacer()
                         if tab == .installed, model.updateCount > 0 {
-                            Badge(text: model.updateCount == 1 ? "1 update" : "\(model.updateCount) updates",
+                            Badge(text: "\(model.updateCount) 个更新",
                                   color: .accent)
                         } else if tab == .installed, !model.installed.isEmpty {
                             Text("\(model.installed.count)").foregroundStyle(Color.muted)
@@ -3885,9 +3885,9 @@ struct ContentView: View {
 
     private var status: some View {
         let (symbol, color, text): (String, Color, String) =
-            !model.claudeRunning ? ("circle", .gray, "Claude isn't open")
-            : model.enabled ? ("checkmark.circle", .green, "Mods are on")
-            : ("exclamationmark.circle", .orange, "Mods are off")
+            !model.claudeRunning ? ("circle", .gray, "Claude 未打开")
+            : model.enabled ? ("checkmark.circle", .green, "Mod 运行中")
+            : ("exclamationmark.circle", .orange, "Mod 已关闭")
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).foregroundStyle(color)
@@ -3910,7 +3910,7 @@ struct ContentView: View {
                 Button {
                     Task { await model.checkForUpdates() }
                 } label: {
-                    Label("Check for updates", systemImage: "arrow.clockwise")
+                    Label("检查更新", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(AppButtonStyle())
                 .disabled(model.checkingForUpdates || model.busy != nil)
@@ -3923,17 +3923,19 @@ struct ContentView: View {
     }
 
     private var checkedText: String {
-        if model.checkingForUpdates { return "Checking…" }
+        if model.checkingForUpdates { return "检查中…" }
         guard let lastChecked = model.lastChecked else { return "" }
-        let ago = Date().timeIntervalSince(lastChecked) < 60 ? "just now"
-            : RelativeDateTimeFormatter().localizedString(for: lastChecked, relativeTo: Date())
-        return "Checked \(ago)"
+        if Date().timeIntervalSince(lastChecked) < 60 { return "刚刚检查" }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        let ago = formatter.localizedString(for: lastChecked, relativeTo: Date())
+        return "上次检查：\(ago)"
     }
 
     private var versionDetail: String {
-        if model.appUpdate != nil { return "A new version is out. The app restarts to update." }
-        if model.checkingForUpdates { return "Checking…" }
-        return model.lastChecked == nil ? "Not checked yet" : "Up to date. \(checkedText)."
+        if model.appUpdate != nil { return "发现新版本，更新后将自动重启应用。" }
+        if model.checkingForUpdates { return "检查中…" }
+        return model.lastChecked == nil ? "尚未检查更新" : "已是最新版本（\(checkedText)）"
     }
 
     @ViewBuilder private var page: some View {
@@ -3948,10 +3950,10 @@ struct ContentView: View {
         if model.installed.isEmpty {
             VStack(spacing: 10) {
                 Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 28)).foregroundStyle(Color.muted)
-                Text("No mods yet").font(.system(size: 14, weight: .semibold))
-                Text("Add mods to Claude Desktop from the catalog.")
+                Text("暂无已安装的 Mod").font(.system(size: 14, weight: .semibold))
+                Text("可前往 Mod 目录挑选并添加到 Claude Desktop。")
                     .font(.system(size: 12.5)).foregroundStyle(Color.muted)
-                Button("Browse catalog") { model.tab = .catalog }
+                Button("浏览目录") { model.tab = .catalog }
                     .buttonStyle(AppButtonStyle(prominent: true))
                     .padding(.top, 4)
             }
@@ -3971,20 +3973,20 @@ struct ContentView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "sparkles").font(.system(size: 15)).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.updateCount == 1 ? "1 update available" : "\(model.updateCount) updates available")
+                    Text("有 \(model.updateCount) 个可用更新")
                         .font(.system(size: 13, weight: .semibold))
                     ForEach(updated) { mod in
-                        let note = model.updateNotes[mod.id].map { ": \($0)" } ?? ""
+                        let note = model.updateNotes[mod.id].map { "：\($0)" } ?? ""
                         Text("\(mod.name) \(model.updates[mod.id] ?? "")\(note)")
                             .font(.system(size: 12))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let appUpdate = model.appUpdate {
-                        Text("Claude Desktop Mods \(appUpdate): the app restarts to update").font(.system(size: 12))
+                        Text("Claude Desktop Mods \(appUpdate)：更新后将自动重启").font(.system(size: 12))
                     }
                 }
                 Spacer(minLength: 8)
-                Button("Update all") { Task { await model.updateAll() } }
+                Button("全部更新") { Task { await model.updateAll() } }
                     .buttonStyle(AppButtonStyle(prominent: true))
                     .disabled(model.busy != nil)
             }
@@ -4005,17 +4007,17 @@ struct ContentView: View {
                         ModTitle(mod: mod)
                         Spacer(minLength: 8)
                         if model.isInstalled(mod) {
-                            Badge(text: "Installed", color: .green)
+                            Badge(text: "已安装", color: .green)
                         } else {
-                            Button("Install") { model.install(mod) }
+                            Button("安装") { model.install(mod) }
                                 .buttonStyle(AppButtonStyle())
                         }
                     }
                 }
             }
             HStack(spacing: 4) {
-                Text("Want to add your own mod?").foregroundStyle(Color.muted)
-                Link("Read the guide ↗", destination: contributingGuide).foregroundStyle(Color.accent)
+                Text("想编写自己的 Mod？").foregroundStyle(Color.muted)
+                Link("查看开发指南 ↗", destination: contributingGuide).foregroundStyle(Color.accent)
             }
             .font(.system(size: 12))
             .padding(.horizontal, 20)
@@ -4028,19 +4030,19 @@ struct ContentView: View {
             ListRow {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Version \(appVersion)").font(.system(size: 13, weight: .medium))
+                        Text("版本 \(appVersion)").font(.system(size: 13, weight: .medium))
                         Text(versionDetail).font(.system(size: 12)).foregroundStyle(Color.muted)
                     }
                     Spacer(minLength: 8)
                     if let appUpdate = model.appUpdate {
-                        Button("Update to \(appUpdate)") { Task { await model.updateApp() } }
+                        Button("更新至 \(appUpdate)") { Task { await model.updateApp() } }
                             .buttonStyle(AppButtonStyle(prominent: true))
                             .disabled(model.busy != nil)
                     } else {
                         Button {
                             Task { await model.checkForUpdates() }
                         } label: {
-                            Label("Check for updates", systemImage: "arrow.clockwise")
+                            Label("检查更新", systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(AppButtonStyle())
                         .disabled(model.checkingForUpdates || model.busy != nil)
@@ -4048,81 +4050,81 @@ struct ContentView: View {
                 }
             }
             ToggleRow(
-                title: "Run mods when Claude opens",
-                detail: "Runs them a few seconds after Claude starts.",
+                title: "打开 Claude 时自动运行 Mod",
+                detail: "在 Claude 启动后几秒内自动注入并运行。",
                 isOn: $model.autoApply
             )
             ToggleRow(
-                title: "Check for updates automatically",
-                detail: "At launch, then every 6 hours. Updating is always your click.",
+                title: "自动检查更新",
+                detail: "启动时及之后每 6 小时检查一次，仅在点击后执行更新。",
                 isOn: $model.autoCheck
             )
             ToggleRow(
-                title: "Open at login",
-                detail: "Stays in the menu bar, ready for each launch.",
+                title: "登录时自动启动",
+                detail: "常驻顶部菜单栏，随时配合 Claude 启动生效。",
                 isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) })
             )
             if !model.accessibilityAllowed {
                 ListRow {
                     HStack(spacing: 10) {
                         Image(systemName: "hand.raised.fill").foregroundStyle(Color.accent)
-                        Text("Allow Accessibility so it can type the shortcuts.")
+                        Text("请开启辅助功能权限，以便自动发送 DevTools 快捷键。")
                             .font(.system(size: 12.5))
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        Button("Allow…") { model.allowAccessibility() }
+                        Button("去授权…") { model.allowAccessibility() }
                             .buttonStyle(AppButtonStyle(prominent: true))
                     }
                 }
             }
-            StatusRow(title: "Developer Mode", value: model.developerMode ? "On" : "Off", ok: model.developerMode)
+            StatusRow(title: "开发者模式", value: model.developerMode ? "已开启" : "已关闭", ok: model.developerMode)
             ListRow(vertical: 9) {
                 HStack {
-                    Text("Mods in Claude").font(.system(size: 13))
+                    Text("Claude 中的 Mod").font(.system(size: 13))
                     Spacer()
                     // Running again needs no restart: it recovers mods Claude dropped, say after an update.
                     if model.enabled {
-                        Button("Hot reload") { Task { await model.hotReloadMods() } }
+                        Button("热重载") { Task { await model.hotReloadMods() } }
                             .buttonStyle(AppButtonStyle(prominent: true))
                             .disabled(model.busy != nil || !model.canHotReload)
-                            .help("Rebuild and reload latest mod code without restarting Claude")
-                        Button("Run now") { Task { await model.applyMods() } }
+                            .help("免重启重新打包并注入最新 Mod 代码")
+                        Button("立即运行") { Task { await model.applyMods() } }
                             .buttonStyle(AppButtonStyle())
                             .disabled(model.busy != nil || !model.claudeRunning)
                     } else if model.hasModsOn {
-                        Button("Turn on") { Task { await model.applyChanges() } }
+                        Button("开启") { Task { await model.applyChanges() } }
                             .buttonStyle(AppButtonStyle(prominent: true))
                             .disabled(model.busy != nil)
                     }
-                    Badge(text: model.enabled ? "On" : "Off", color: model.enabled ? .green : Color.muted)
+                    Badge(text: model.enabled ? "运行中" : "已关闭", color: model.enabled ? .green : Color.muted)
                 }
             }
-            StatusRow(title: "Accessibility", value: model.accessibilityAllowed ? "Allowed" : "Not allowed",
+            StatusRow(title: "辅助功能权限", value: model.accessibilityAllowed ? "已授权" : "未授权",
                       ok: model.accessibilityAllowed)
             HStack {
                 Button {
                     model.openConfigFolder()
                 } label: {
-                    Label("Open folder", systemImage: "folder")
+                    Label("打开目录", systemImage: "folder")
                 }
                 .buttonStyle(AppButtonStyle())
                 Spacer()
                 if model.enabled {
-                    Button("Turn off mods") { model.pendingEnabled = false }
+                    Button("关闭 Mod") { model.pendingEnabled = false }
                         .buttonStyle(AppButtonStyle())
                         .disabled(model.busy != nil)
                 }
-                Button("Uninstall…") { model.confirmingUninstall = true }
+                Button("卸载…") { model.confirmingUninstall = true }
                     .buttonStyle(AppButtonStyle(destructive: true))
                     .disabled(model.busy != nil)
             }
             .padding(20)
         }
-        .alert("Uninstall Claude Desktop Mods?", isPresented: $model.confirmingUninstall) {
-            Button("Uninstall", role: .destructive) { Task { await model.uninstall() } }
-            Button("Cancel", role: .cancel) {}
+        .alert("卸载 Claude Desktop Mods？", isPresented: $model.confirmingUninstall) {
+            Button("卸载", role: .destructive) { Task { await model.uninstall() } }
+            Button("取消", role: .cancel) {}
         } message: {
-            Text("Claude restarts without mods, Developer Mode goes back to how it was, and this app moves to the Trash. Claude, your conversations and its settings stay as they are. The repository folder stays too.")
+            Text("Claude 将在不加载 Mod 的情况下重启，开发者模式将恢复原状，本应用会移至废纸篓。Claude 本身、你的对话记录、原有设置以及本地代码仓库都会保留。")
         }
     }
 
@@ -4135,26 +4137,23 @@ struct ContentView: View {
                     Text(busy)
                 } else if model.pendingChanges > 0, model.changesApplyLive {
                     Image(systemName: "checkmark.circle")
-                    Text(model.pendingChanges == 1 ? "1 change, no restart needed"
-                         : "\(model.pendingChanges) changes, no restart needed")
+                    Text("\(model.pendingChanges) 项变更，无需重启即可生效")
                     Spacer(minLength: 8)
-                    Button("Apply") { Task { await model.applyLiveSettings() } }
+                    Button("立即应用") { Task { await model.applyLiveSettings() } }
                         .buttonStyle(AppButtonStyle())
                 } else if model.pendingChanges > 0, model.canHotReload {
                     Image(systemName: "bolt.fill")
-                    Text(model.pendingChanges == 1 ? "1 change ready (no restart needed)"
-                         : "\(model.pendingChanges) changes ready (no restart needed)")
+                    Text("\(model.pendingChanges) 项变更已就绪（支持免重启热重载）")
                     Spacer(minLength: 8)
-                    Button("Hot reload") { Task { await model.hotReloadMods() } }
+                    Button("热重载") { Task { await model.hotReloadMods() } }
                         .buttonStyle(AppButtonStyle(prominent: true))
-                    Button("Restart Claude") { Task { await model.applyChanges() } }
+                    Button("重启 Claude") { Task { await model.applyChanges() } }
                         .buttonStyle(AppButtonStyle())
                 } else if model.pendingChanges > 0 {
                     Image(systemName: "arrow.clockwise")
-                    Text(model.pendingChanges == 1 ? "1 change applies at next launch"
-                         : "\(model.pendingChanges) changes apply at next launch")
+                    Text("\(model.pendingChanges) 项变更将在下次启动时生效")
                     Spacer(minLength: 8)
-                    Button("Restart Claude") { Task { await model.applyChanges() } }
+                    Button("重启 Claude") { Task { await model.applyChanges() } }
                         .buttonStyle(AppButtonStyle())
                 } else if let message = model.message {
                     Text(message)
@@ -4177,31 +4176,31 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
                         Image(systemName: "hand.raised.fill").foregroundStyle(Color.accent)
-                        Text("One permission first").font(.system(size: 15, weight: .semibold))
+                        Text("先完成一项权限授权").font(.system(size: 15, weight: .semibold))
                     }
-                    Text("Claude Desktop Mods runs your mods by typing DevTools shortcuts in Claude. macOS only allows that with Accessibility.")
+                    Text("Claude Desktop Mods 需要通过向 Claude 发送 DevTools 快捷键来运行 Mod，macOS 要求先开启「辅助功能」权限。")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Color.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .leading, spacing: 6) {
-                        permissionStepLine(1, "Click Open Settings.")
-                        permissionStepLine(2, "Turn on Claude Desktop Mods in the list.")
-                        permissionStepLine(3, "Already on but not detected? Select it, remove it with −, then add it back with +.")
+                        permissionStepLine(1, "点击「打开系统设置」。")
+                        permissionStepLine(2, "在列表中开启 Claude Desktop Mods。")
+                        permissionStepLine(3, "若已开启但未检测到：选中后点 − 移除，再点 + 重新添加。")
                     }
                     HStack(spacing: 8) {
-                        Button("Open Settings") { model.allowAccessibility() }
+                        Button("打开系统设置") { model.allowAccessibility() }
                             .buttonStyle(AppButtonStyle(prominent: true))
-                        Button("Relaunch") { model.relaunch() }
+                        Button("重新启动") { model.relaunch() }
                             .buttonStyle(AppButtonStyle())
-                            .help("Some Macs only see the permission after a relaunch")
+                            .help("部分 Mac 需要重启应用才能识别到新授权的权限")
                         Spacer()
                         ProgressView().controlSize(.small)
-                        Text("Waiting…").font(.system(size: 11.5)).foregroundStyle(Color.muted)
+                        Text("等待授权中…").font(.system(size: 11.5)).foregroundStyle(Color.muted)
                     }
                 }
                 .padding(16)
             }
-            Button("Skip for now") { model.skippedPermission = true }
+            Button("暂时跳过") { model.skippedPermission = true }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
                 .foregroundStyle(Color.muted)
@@ -4227,7 +4226,7 @@ struct ContentView: View {
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Claude Desktop Mods").font(.system(size: 21, weight: .regular, design: .serif)).fixedSize()
-                Text("Mods for Claude Desktop")
+                Text("Claude Desktop 增强插件管理器")
                     .font(.system(size: 12)).foregroundStyle(Color.muted)
             }
             Spacer()
@@ -4237,7 +4236,7 @@ struct ContentView: View {
                 Image(systemName: "folder")
             }
             .buttonStyle(AppButtonStyle())
-            .help("Open the Claude Desktop Mods folder")
+            .help("打开 Claude Desktop Mods 目录")
         }
     }
 
@@ -4249,22 +4248,22 @@ struct MenuContent: View {
 
     var body: some View {
         if model.updateCount > 0 {
-            Button(model.updateCount == 1 ? "Install 1 update" : "Install \(model.updateCount) updates") {
+            Button("安装 \(model.updateCount) 个更新") {
                 Task { await model.updateAll() }
             }
             Divider()
         }
         if model.enabled, model.claudeRunning {
-            Button("Hot reload mods (no restart)") { Task { await model.hotReloadMods() } }
-            Button("Run saved snippet") { Task { await model.applyMods() } }
+            Button("热重载 Mod（免重启）") { Task { await model.hotReloadMods() } }
+            Button("运行已保存的脚本") { Task { await model.applyMods() } }
         }
-        Button("Check for updates") { Task { await model.checkForUpdates() } }
-        Button("Open Claude Desktop Mods…") {
+        Button("检查更新") { Task { await model.checkForUpdates() } }
+        Button("打开 Claude Desktop Mods…") {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
         Divider()
-        Button("Quit Claude Desktop Mods") { NSApp.terminate(nil) }
+        Button("退出 Claude Desktop Mods") { NSApp.terminate(nil) }
     }
 }
 

@@ -2368,7 +2368,7 @@ function activate(api) {
         + `<span><kbd>⌥S</kbd> 定时任务</span>`
         + `<span><kbd>Esc</kbd> 关闭</span>`
         + `</div>`
-        + `<span>Message History</span>`;
+        + `<span>消息历史</span>`;
     } else {
       footerEl.innerHTML = `<div class="ss-hints">`
         + `<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>`
@@ -2378,7 +2378,7 @@ function activate(api) {
         + `<span><kbd>⌥S</kbd> 定时任务</span>`
         + `<span><kbd>Esc</kbd> 关闭</span>`
         + `</div>`
-        + `<span>Smart Search</span>`;
+        + `<span>增强搜索</span>`;
     }
   }
 

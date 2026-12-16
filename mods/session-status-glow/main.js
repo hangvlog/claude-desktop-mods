@@ -1360,7 +1360,7 @@ function activate(api) {
     if (wantDot && !dot) {
       dot = document.createElement("span");
       dot.setAttribute("data-ssg-bg-dot", "");
-      dot.title = "Background command running";
+      dot.title = "后台命令运行中";
       if (cur) cur.after(dot);
       else meta.prepend(dot);
     } else if (!wantDot && dot) {
