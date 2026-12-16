@@ -298,13 +298,22 @@ function activate(api) {
               justify-content: center !important;
               height: 32px !important;
             }
-            /* Landing / Chin-less composer fallback: keep 2-row layout inside composer-card */
+            /* Landing / Chin-less composer fallback: reserve the bottom action row inside the
+               editor wrapper (> div:first-child), never on [style*="--cmp-lead-w"] itself —
+               otherwise multiline in-flow ChatComposerActions (+ / Send) float above a 34px void. */
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
               --cmp-lead-w: 0px !important;
+              --cmp-trail-w: 0px !important;
+              padding: 0 !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds-part="composer-card"] [style*="--cmp-lead-w"] > div:first-child {
               padding-inline-start: 4px !important;
               padding-inline-end: 4px !important;
               padding-top: 2px !important;
-              padding-bottom: calc(var(--cds-h-control, 32px) + 2px) !important;
+              padding-bottom: calc(var(--cds-h-control, 32px) + 6px) !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"]:not(:has([data-cds="ChatComposerChin"])) [data-cds="ChatComposerActions"] {
+              align-items: center !important;
             }
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
               min-height: ${minH} !important;
@@ -315,10 +324,17 @@ function activate(api) {
             /* Standalone composer-card 2-tier layout */
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds-part="composer-card"] [style*="--cmp-lead-w"] {
               --cmp-lead-w: 0px !important;
+              --cmp-trail-w: 0px !important;
+              padding: 0 !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds-part="composer-card"] [style*="--cmp-lead-w"] > div:first-child {
               padding-inline-start: 4px !important;
               padding-inline-end: 4px !important;
               padding-top: 2px !important;
-              padding-bottom: calc(var(--cds-h-control, 32px) + 2px) !important;
+              padding-bottom: calc(var(--cds-h-control, 32px) + 6px) !important;
+            }
+            html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerActions"] {
+              align-items: center !important;
             }
             html[data-cdm-cxl-mode] [data-cds="ChatComposer"] [data-cds="ChatComposerEditor"] {
               min-height: ${minH} !important;
