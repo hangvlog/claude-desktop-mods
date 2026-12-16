@@ -1,7 +1,7 @@
 {
   "id": "smart-search",
   "name": "增强搜索 (Smart Search)",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Enhanced search & cross-session message history timeline for Claude Code: real backend time-window filtering (1d / 2d / 3d / 7d / 30d / All) with incremental cross-window caching, clean user-message-only search, full Scheduled Tasks (定时任务) transcript & report search, reverse-chronological Message History timeline with project filters & copy, and one-click jump & highlight.",
   "author": "hangvlog",
   "icon": { "symbol": "magnifyingglass.circle.fill", "color": "#0EA5E9" },
@@ -90,7 +90,14 @@
       "key": "overrideCmdK",
       "type": "toggle",
       "label": "Take over native ⌘K shortcut",
-      "description": "Open Smart Search when pressing ⌘K. Use ⇧⌘K, type '>' or click the native button for Claude's original command palette.",
+      "description": "Open Smart Search when pressing ⌘K (and ⇧⌘K when native search is hidden).",
+      "default": true
+    },
+    {
+      "key": "hideNativeSearch",
+      "type": "toggle",
+      "label": "Hide & disable native default search",
+      "description": "Hides Claude's built-in sidebar Search button(s) and the native ⌘K button, and disables ⇧⌘K / '>' passthrough to the default search.",
       "default": true
     },
     {

@@ -57,6 +57,7 @@ function activate(api) {
   const TOGGLE_SHORTCUT = api.settings.toggleShortcut ?? "Alt+KeyK";
   const TIMELINE_SHORTCUT = api.settings.timelineShortcut ?? "Alt+KeyH";
   const OVERRIDE_CMD_K = api.settings.overrideCmdK !== false;
+  const HIDE_NATIVE_SEARCH = api.settings.hideNativeSearch !== false;
   const SHOW_SIDEBAR_ENTRY = api.settings.showSidebarEntry !== false;
   const JUMP_TO_MATCHED = api.settings.jumpToMatchedMessage !== false;
   const MAX_RESULTS = Math.max(10, Math.min(100, Number(api.settings.maxResults) || 40));
@@ -128,6 +129,18 @@ function activate(api) {
 
   // ---- Styles ----
   api.css(`
+    /* Hide Claude's native sidebar default search buttons (React-safe: CSS only, no DOM removal) */
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-action="search"],
+    html[data-ss-hide-native-search="1"] aside [data-action="search"],
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-testid="sidebar-search-button"],
+    html[data-ss-hide-native-search="1"] aside [data-testid="sidebar-search-button"],
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-nav-item="search"],
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-tab-section]:has(> [data-action="search"]),
+    html[data-ss-hide-native-search="1"] .dframe-sidebar [data-ss-hidden-native="1"],
+    html[data-ss-hide-native-search="1"] aside [data-ss-hidden-native="1"] {
+      display: none !important;
+    }
+
     /* Sidebar entry button */
     [data-ss-entry] {
       all: unset;
@@ -2215,6 +2228,7 @@ function activate(api) {
   nativeBtn.className = "ss-native-btn";
   nativeBtn.textContent = "原生 ⌘K";
   nativeBtn.title = "打开 Claude 原生命令面板（或按 ⇧⌘K）";
+  nativeBtn.hidden = HIDE_NATIVE_SEARCH;
   nativeBtn.addEventListener("click", openNativeCommandPalette);
 
   inputRow.appendChild(inputIco);
@@ -2355,7 +2369,10 @@ function activate(api) {
     inputIco.innerHTML = activeView === "timeline" ? ICONS.clock : ICONS.search;
     inputEl.placeholder = activeView === "timeline"
       ? "在消息历史中即时过滤关键词、定时任务名、会话标题或项目…"
-      : "搜索对话与定时任务历史…（支持空格多关键词，输入 > 打开原生命令）";
+      : (HIDE_NATIVE_SEARCH
+        ? "搜索对话与定时任务历史…（支持空格多关键词）"
+        : "搜索对话与定时任务历史…（支持空格多关键词，输入 > 打开原生命令）");
+    nativeBtn.hidden = HIDE_NATIVE_SEARCH;
     if (activeView !== "timeline") projBarEl.hidden = true;
 
     for (const [id, btn] of scopeBtns) {
@@ -4086,11 +4103,64 @@ function activate(api) {
     if (!isComposing) triggerActiveView(false);
   });
 
+  // ---- Hide native sidebar default search entries (React-safe: attribute + CSS only) ----
+  const NATIVE_SEARCH_LABELS = new Set([
+    "search", "search sessions", "search conversations", "search or start a session",
+    "搜索", "搜索会话", "搜索对话", "搜索或开始会话",
+  ]);
+
+  function findNativeSidebarSearchElements() {
+    const found = new Set();
+    const roots = document.querySelectorAll(".dframe-sidebar, aside");
+    for (const root of roots) {
+      if (!root) continue;
+      for (const el of root.querySelectorAll(
+        '[data-action="search"], [data-testid="sidebar-search-button"], [data-nav-item="search"]'
+      )) {
+        if (!el.closest("[data-ss-entry], [data-ss-root]")) found.add(el);
+      }
+      for (const el of root.querySelectorAll('button, [role="button"], a')) {
+        if (el.closest("[data-ss-entry], [data-ss-root], [data-row-key^=\"code:\"], [data-row-key^=\"scheduled-task:\"]")) {
+          continue;
+        }
+        const keyShortcuts = (el.getAttribute("aria-keyshortcuts") || "").toLowerCase();
+        if (keyShortcuts && /\b(meta|control)\+(shift\+)?k\b/.test(keyShortcuts)) {
+          found.add(el);
+          continue;
+        }
+        const ariaLabel = (el.getAttribute("aria-label") || "").trim().toLowerCase();
+        if (ariaLabel && NATIVE_SEARCH_LABELS.has(ariaLabel)) {
+          found.add(el);
+        }
+      }
+    }
+    return [...found];
+  }
+
+  function syncHiddenNativeSearchEntries() {
+    if (!HIDE_NATIVE_SEARCH) {
+      document.documentElement.removeAttribute("data-ss-hide-native-search");
+      for (const el of document.querySelectorAll("[data-ss-hidden-native]")) {
+        el.removeAttribute("data-ss-hidden-native");
+      }
+      return 0;
+    }
+    document.documentElement.setAttribute("data-ss-hide-native-search", "1");
+    const targets = findNativeSidebarSearchElements();
+    for (const el of targets) {
+      if (el.getAttribute("data-ss-hidden-native") !== "1") {
+        el.setAttribute("data-ss-hidden-native", "1");
+      }
+    }
+    return targets.length;
+  }
+
   // ---- Sidebar entry button ----
   let entryEl = null;
   let lastEntrySig = "";
 
   function updateSidebarEntry() {
+    syncHiddenNativeSearchEntries();
     if (!SHOW_SIDEBAR_ENTRY) {
       if (entryEl) {
         entryEl.remove();
@@ -4234,7 +4304,7 @@ function activate(api) {
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
-        if (activeView === "search" && query.trim().startsWith(">")) {
+        if (!HIDE_NATIVE_SEARCH && activeView === "search" && query.trim().startsWith(">")) {
           openNativeCommandPalette();
           return;
         }
@@ -4250,23 +4320,27 @@ function activate(api) {
       if (e.metaKey && e.shiftKey && e.code === "KeyK") {
         e.preventDefault();
         e.stopPropagation();
-        openNativeCommandPalette();
+        if (HIDE_NATIVE_SEARCH) closeModal();
+        else openNativeCommandPalette();
         return;
       }
     }
 
-    // 2. Native ⌘K takeover (and ⇧⌘K passthrough)
-    if (OVERRIDE_CMD_K && !bypassCmdKOnce && e.metaKey && !e.ctrlKey && !e.altKey && e.code === "KeyK") {
+    // 2. Native ⌘K (and ⇧⌘K search_palette) takeover
+    if ((OVERRIDE_CMD_K || HIDE_NATIVE_SEARCH) && !bypassCmdKOnce && e.metaKey && !e.ctrlKey && !e.altKey && e.code === "KeyK") {
       if (e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        openNativeCommandPalette();
+        if (HIDE_NATIVE_SEARCH) toggleModal(DEFAULT_VIEW);
+        else openNativeCommandPalette();
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
-      toggleModal(DEFAULT_VIEW);
-      return;
+      if (OVERRIDE_CMD_K) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleModal(DEFAULT_VIEW);
+        return;
+      }
     }
 
     // 3. Dedicated timeline shortcut (e.g. Alt+KeyH)
@@ -4396,6 +4470,8 @@ function activate(api) {
       includeArchived,
       timelineProjectFilter,
       overrideCmdK: OVERRIDE_CMD_K,
+      hideNativeSearch: HIDE_NATIVE_SEARCH,
+      hiddenNativeSearchCount: HIDE_NATIVE_SEARCH ? findNativeSidebarSearchElements().length : 0,
       hasSidebarEntry: Boolean(entryEl && entryEl.isConnected),
       cachedSessions: promptCache.size,
       workerCacheEntries: workerSearchCache.size,
@@ -4419,6 +4495,10 @@ function activate(api) {
     window.removeEventListener("keyup", onKeyUp, true);
     if (entryEl) entryEl.remove();
     rootEl.remove();
+    document.documentElement.removeAttribute("data-ss-hide-native-search");
+    for (const el of document.querySelectorAll("[data-ss-hidden-native]")) {
+      el.removeAttribute("data-ss-hidden-native");
+    }
     promptCache.clear();
     workerSearchCache.clear();
     queryEvalCache.clear();
