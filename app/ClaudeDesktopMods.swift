@@ -177,6 +177,36 @@ enum Automation {
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
     }
 
+    static func clickMenuItem(path: [String], of pid: pid_t) -> Bool {
+        guard !path.isEmpty else { return false }
+        let axApp = AXUIElementCreateApplication(pid)
+        var mbValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXMenuBarAttribute as CFString, &mbValue) == .success,
+              let menuBar = mbValue else { return false }
+        var container = menuBar as! AXUIElement
+        var target: AXUIElement?
+        for (index, title) in path.enumerated() {
+            var childrenRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(container, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                  let children = childrenRef as? [AXUIElement] else { return false }
+            guard let item = children.first(where: { string($0, kAXTitleAttribute) == title }) else { return false }
+            if index == path.count - 1 {
+                target = item
+            } else {
+                var subRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(item, kAXChildrenAttribute as CFString, &subRef) == .success,
+                      let submenus = subRef as? [AXUIElement],
+                      let submenu = submenus.first else { return false }
+                container = submenu
+            }
+        }
+        guard let target else { return false }
+        var enabledRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(target, kAXEnabledAttribute as CFString, &enabledRef)
+        if (enabledRef as? Bool) == false { return false }
+        return AXUIElementPerformAction(target, kAXPressAction as CFString) == .success
+    }
+
     /// Keeps a usable WebView viewport (400x240) so DevTools Console's CodeMirror never drops
     /// paste events, while tucking the window off the right edge of the main screen (4 px visible).
     static func tuckAway(_ window: AXUIElement) {
@@ -398,7 +428,9 @@ final class Model: ObservableObject {
     @Published var appUpdate: String?
     /// Whether this app ran the mods in the Claude that's open: live settings need them running,
     /// from a snippet whose runtime takes them.
-    @Published private var ranMods = false
+    @Published private var ranMods = false {
+        didSet { if ranMods { needsApplyOnActivate = false } }
+    }
     @Published private var snippetTakesLiveSettings = false
     /// Versions hot-reloaded into the running Claude (overrides Preferences' older snippet versions).
     @Published private var hotLoadedVersions: [String: String]?
@@ -408,6 +440,9 @@ final class Model: ObservableObject {
     private var selfXssCleared = false
     /// When true, silently persist the latest bundle into Preferences once Claude terminates.
     @Published var needsPersistOnQuit = false
+    /// Set when auto-apply fails during a background/stealth relaunch or locked screen, so mods
+    /// automatically retry the moment the user activates Claude.
+    private var needsApplyOnActivate = false
     /// Keeps Claude's pages visible to Accessibility while the launch watches its page.
     private var keepWebPagesShown = false
     /// Set while mods wait for Claude's page, at launch or after a reload.
@@ -469,6 +504,13 @@ final class Model: ObservableObject {
             guard app?.bundleIdentifier == claudeBundleID else { return }
             Task { @MainActor in await self?.handleClaudeQuit() }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == claudeBundleID else { return }
+            Task { @MainActor in await self?.applyIfPendingOnActivate() }
+        }
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("local.claude-desktop-mods.hot-reload"), object: nil, queue: .main
         ) { [weak self] note in
@@ -498,6 +540,7 @@ final class Model: ObservableObject {
         selfXssCleared = false
         hotLoadedVersions = nil
         ranMods = false
+        needsApplyOnActivate = false
         guard needsPersistOnQuit else { return }
         // Give Electron a moment to finish flushing its own Preferences file before writing.
         try? await Task.sleep(for: .milliseconds(700))
@@ -748,6 +791,24 @@ final class Model: ObservableObject {
         return (false, "consoleTimeout(focused=\(Automation.isFocused(devTools, of: pid)), role=\(Automation.focusedRole(of: pid)))")
     }
 
+    /// Reclaims focus back to `devTools` Console when Claude's own main window steals focus
+    /// (for example right after a DevTools Console `copy(...)` call), while never pulling
+    /// focus back if the user switched to a different application.
+    private func ensureDevToolsConsoleFocus(pid: pid_t, devTools: AXUIElement) async -> Bool {
+        if Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) {
+            return true
+        }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return false
+        }
+        Automation.focusWindow(devTools)
+        let ready = await waitUntil(timeout: .milliseconds(500), interval: .milliseconds(30)) {
+            Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid)
+        }
+        if ready { return true }
+        return await focusDevToolsConsole(pid: pid, devTools: devTools).ok
+    }
+
     /// Rebuilds the latest runtime + enabled mods bundle from disk and injects it directly into
     /// the running Claude Desktop window without restarting Claude or interrupting active sessions.
     func hotReloadMods() async {
@@ -813,32 +874,46 @@ final class Model: ObservableObject {
             let pb = NSPasteboard.general
 
             func runSnippet(_ js: String, pasteDelayMs: Int = 240, expectPrefix: String? = nil, waitTimeoutMs: Int = 4000) async -> String? {
-                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
-                pb.clearContents()
-                pb.setString(js, forType: .string)
-                Automation.press(Key.v, .maskCommand, to: pid)
-                try? await Task.sleep(for: .milliseconds(pasteDelayMs))
-                guard Automation.isFocused(devTools, of: pid) else { return nil }
-                if expectPrefix != nil {
-                    pb.clearContents()
-                    pb.setString(sentinel, forType: .string)
-                }
-                Automation.press(Key.enter, to: pid)
-                if let prefix = expectPrefix {
-                    var result: String?
-                    _ = await waitUntil(timeout: .milliseconds(waitTimeoutMs), interval: .milliseconds(30)) {
-                        guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix(prefix) else { return false }
-                        result = cur
-                        return true
+                for attempt in 1...2 {
+                    guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                    if attempt > 1 {
+                        Automation.press(Key.a, .maskCommand, to: pid)
+                        try? await Task.sleep(for: .milliseconds(40))
+                        Automation.press(Key.delete, [], to: pid)
+                        try? await Task.sleep(for: .milliseconds(60))
+                        guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
                     }
-                    return result
+                    pb.clearContents()
+                    pb.setString(js, forType: .string)
+                    Automation.press(Key.v, .maskCommand, to: pid)
+                    try? await Task.sleep(for: .milliseconds(pasteDelayMs))
+                    if !Automation.isFocused(devTools, of: pid) {
+                        guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                    }
+                    guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { continue }
+                    if expectPrefix != nil {
+                        pb.clearContents()
+                        pb.setString(sentinel, forType: .string)
+                    }
+                    Automation.press(Key.enter, to: pid)
+                    if let prefix = expectPrefix {
+                        var result: String?
+                        _ = await waitUntil(timeout: .milliseconds(waitTimeoutMs), interval: .milliseconds(30)) {
+                            guard let cur = pb.string(forType: .string), cur != sentinel, cur.hasPrefix(prefix) else { return false }
+                            result = cur
+                            return true
+                        }
+                        if result != nil { return result }
+                        continue
+                    }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    return nil
                 }
-                try? await Task.sleep(for: .milliseconds(80))
                 return nil
             }
 
             func unlockSelfXss() async {
-                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return }
+                guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return }
                 pb.clearContents()
                 pb.setString("void 0", forType: .string)
                 Automation.press(Key.v, .maskCommand, to: pid)
@@ -899,7 +974,7 @@ final class Model: ObservableObject {
                         }
                         for (i, chunk) in chunks.enumerated() {
                             let want = "c\(i + 1)"
-                            let got = await runSnippet("copy((window.__cdmB64.push(\"\(chunk)\"),clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
+                            let got = await runSnippet("copy((window.__cdmB64[\(i)]=\"\(chunk)\",clear(),\"\(want)\"))", pasteDelayMs: 320, expectPrefix: want, waitTimeoutMs: 6000)
                             guard got != nil else {
                                 stepLog += " -> assetChunkFailed(\(i + 1)/\(chunks.count))"
                                 return false
@@ -1031,12 +1106,15 @@ final class Model: ObservableObject {
 
             let pb = NSPasteboard.general
             func pasteAndAck(_ js: String, pasteDelayMs: Int, timeoutMs: Int) async -> String? {
-                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
+                guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
                 pb.clearContents()
                 pb.setString(js, forType: .string)
                 Automation.press(Key.v, .maskCommand, to: pid)
                 try? await Task.sleep(for: .milliseconds(pasteDelayMs))
-                guard Automation.isFocused(devTools, of: pid) else { return nil }
+                if !Automation.isFocused(devTools, of: pid) {
+                    guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return nil }
+                }
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return nil }
                 pb.clearContents()
                 pb.setString(sentinel, forType: .string)
                 Automation.press(Key.enter, to: pid)
@@ -1135,13 +1213,16 @@ final class Model: ObservableObject {
             guard console.ok else { return false }
 
             let pb = NSPasteboard.general
-            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
+            guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return false }
             let wrapped = "copy(JSON.stringify((() => { try { return \(code); } catch (e) { return { ok: false, error: String(e && e.stack || e) }; } })()))"
             pb.clearContents()
             pb.setString(wrapped, forType: .string)
             Automation.press(Key.v, .maskCommand, to: pid)
             try? await Task.sleep(for: .milliseconds(260))
-            guard Automation.isFocused(devTools, of: pid) else { return false }
+            if !Automation.isFocused(devTools, of: pid) {
+                guard await ensureDevToolsConsoleFocus(pid: pid, devTools: devTools) else { return false }
+            }
+            guard Automation.isFocused(devTools, of: pid) && Automation.isInConsole(of: pid) else { return false }
             pb.clearContents()
             pb.setString(sentinel, forType: .string)
             Automation.press(Key.enter, to: pid)
@@ -1336,6 +1417,7 @@ final class Model: ObservableObject {
         pasteSnapshot.restore()
         if let prevFront, prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
             prevFront.activate()
+            Automation.bringToFront(prevFront.processIdentifier)
         }
 
         if sent, let json = captured {
@@ -1627,21 +1709,37 @@ final class Model: ObservableObject {
             Automation.showWebPages(false, of: pid)
         }
         // Claude's page loads a few seconds after its window: run before, and the mods would go
-        // to Claude's own frame instead.
+        // to Claude's own frame instead. Re-assert AXManualAccessibility periodically because
+        // Electron drops the flag when set before mainView finishes initializing.
         var page: AXUIElement?
+        var pagePolls = 0
         let pageFound = await waitUntil(timeout: .seconds(30), interval: .milliseconds(300)) {
+            if pagePolls % 3 == 0 { Automation.showWebPages(true, of: pid) }
+            pagePolls += 1
             page = claudePage(of: pid)
             return page != nil
         }
         log(pageFound ? "Page: \(address(of: page))" : "No claude.ai page after 30 s")
         try? await Task.sleep(for: pageLoadDelay)
         busy = nil
+        let prevFront = NSWorkspace.shared.frontmostApplication
         // Should Claude replace its page soon after launch, the mods would go with it: watch a
         // while, and run them again on a new page.
         for run in 1...3 {
             page = claudePage(of: pid)
             await applyMods()
             log("Ran mods: \(message ?? "no message")")
+            if !ranMods {
+                needsApplyOnActivate = true
+                log("Will retry mods automatically when Claude is activated")
+                break
+            }
+            if run == 1, let prevFront,
+               prevFront.bundleIdentifier != claudeBundleID,
+               prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
+                prevFront.activate()
+                Automation.bringToFront(prevFront.processIdentifier)
+            }
             var newPage: AXUIElement?
             let replaced = await waitUntil(timeout: .seconds(20), interval: .milliseconds(500)) {
                 newPage = claudePage(of: pid)
@@ -1654,6 +1752,19 @@ final class Model: ObservableObject {
         }
     }
 
+    private func applyIfPendingOnActivate() async {
+        guard needsApplyOnActivate, !ranMods, !waitingForPage, busy == nil, autoApply, enabled, Automation.isAllowed
+        else { return }
+        needsApplyOnActivate = false
+        log("Claude activated with pending mods; retrying auto-apply")
+        try? await Task.sleep(for: .milliseconds(350))
+        await applyMods()
+        log("Retry on activate: \(message ?? "no message")")
+        if !ranMods {
+            needsApplyOnActivate = true
+        }
+    }
+
     private func applyAfterReload() async {
         guard claudeLoadedPage(), !waitingForPage, busy == nil, autoApply, enabled, Automation.isAllowed,
               let pid = claude?.processIdentifier
@@ -1662,14 +1773,29 @@ final class Model: ObservableObject {
         waitingForPage = true
         defer { waitingForPage = false }
         Automation.showWebPages(true, of: pid)
-        guard await waitUntil(timeout: .seconds(30), interval: .milliseconds(300), { claudePage(of: pid) != nil }) else {
+        var pagePolls = 0
+        guard await waitUntil(timeout: .seconds(30), interval: .milliseconds(300), {
+            if pagePolls % 3 == 0 { Automation.showWebPages(true, of: pid) }
+            pagePolls += 1
+            return claudePage(of: pid) != nil
+        }) else {
             Automation.showWebPages(false, of: pid)
             log("No claude.ai page after 30 s, in \(Automation.windows(of: pid).count) window(s). Restarting this app may help.")
+            needsApplyOnActivate = true
             return
         }
         try? await Task.sleep(for: pageLoadDelay)
+        let prevFront = NSWorkspace.shared.frontmostApplication
         await applyMods()
         log("Ran mods: \(message ?? "no message")")
+        if !ranMods {
+            needsApplyOnActivate = true
+        } else if let prevFront,
+                  prevFront.bundleIdentifier != claudeBundleID,
+                  prevFront.bundleIdentifier != Bundle.main.bundleIdentifier {
+            prevFront.activate()
+            Automation.bringToFront(prevFront.processIdentifier)
+        }
     }
 
     /// Whether Claude's log noted a claude.ai page load since the last look.
@@ -1702,15 +1828,25 @@ final class Model: ObservableObject {
 
     func applyMods() async {
         ranMods = await inDevTools("Running mods…") { pid, devTools in
-            Automation.press(Key.p, .maskCommand, to: pid)
-            // Types into Claude only while the cursor is in DevTools, never in a chat.
-            guard await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30), {
-                Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
-            }) else { return false }
-            Automation.type("!cdm", to: pid)
-            try? await Task.sleep(for: .milliseconds(150))
-            Automation.press(Key.enter, to: pid)
-            return true
+            for attempt in 1...2 {
+                if attempt > 1 || !Automation.isFocused(devTools, of: pid) {
+                    Automation.focusWindow(devTools)
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+                guard Automation.isFocused(devTools, of: pid) else { continue }
+                Automation.press(Key.p, .maskCommand, to: pid)
+                // Types into Claude only while the cursor is in DevTools, never in a chat.
+                let inMenu = await waitUntil(timeout: .milliseconds(1500), interval: .milliseconds(30)) {
+                    Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid)
+                }
+                guard inMenu else { continue }
+                Automation.type("!cdm", to: pid)
+                try? await Task.sleep(for: .milliseconds(150))
+                guard Automation.isFocused(devTools, of: pid) && Automation.isInCommandMenu(of: pid) else { continue }
+                Automation.press(Key.enter, to: pid)
+                return true
+            }
+            return false
         }
         if ranMods {
             hotAssetsPrimed = true
@@ -1733,9 +1869,12 @@ final class Model: ObservableObject {
         message = nil
         defer { busy = nil }
 
-        claude.activate()
-        _ = await waitUntil(timeout: .seconds(2), interval: .milliseconds(30)) {
-            NSWorkspace.shared.frontmostApplication == claude
+        if NSWorkspace.shared.frontmostApplication != claude {
+            claude.activate()
+            Automation.bringToFront(pid)
+            _ = await waitUntil(timeout: .seconds(2), interval: .milliseconds(30)) {
+                NSWorkspace.shared.frontmostApplication == claude
+            }
         }
 
         Automation.showWebPages(true, of: pid)
@@ -1749,35 +1888,79 @@ final class Model: ObservableObject {
             }
         }
         let known = Automation.windows(of: pid)
-        func focusClaudePageAndToggleDevTools() {
-            if let page = known.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
+        // Focus Claude's main window before querying AXWebArea so Electron has an active
+        // BrowserWindow even after a background stealth-relaunch.
+        if let mainWin = known.first(where: { !Automation.isDevTools($0) }) {
+            Automation.focusWindow(mainWin)
+        }
+        var claudePageEl: AXUIElement?
+        _ = await waitUntil(timeout: .milliseconds(600), interval: .milliseconds(50)) {
+            claudePageEl = Automation.windows(of: pid).lazy.compactMap {
+                Automation.webPage(in: $0) { isClaudePage($0) }
+            }.first
+            return claudePageEl != nil
+        }
+
+        func focusClaudePageAndToggleDevTools(useMenuFallback: Bool) async {
+            if NSWorkspace.shared.frontmostApplication != claude {
+                claude.activate()
+                Automation.bringToFront(pid)
+                _ = await waitUntil(timeout: .milliseconds(600), interval: .milliseconds(30)) {
+                    NSWorkspace.shared.frontmostApplication == claude
+                }
+            }
+            let currentWindows = Automation.windows(of: pid)
+            if let mainWin = currentWindows.first(where: { !Automation.isDevTools($0) }) {
+                Automation.focusWindow(mainWin)
+            }
+            if let page = claudePageEl ?? currentWindows.lazy.compactMap({ Automation.webPage(in: $0) { isClaudePage($0) } }).first {
                 AXUIElementSetAttributeValue(page, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            if useMenuFallback && Automation.clickMenuItem(path: ["Developer", "Show Dev Tools"], of: pid) {
+                return
             }
             Automation.press(Key.i, [.maskCommand, .maskAlternate], to: pid)
         }
-        focusClaudePageAndToggleDevTools()
-        var found: AXUIElement?
-        // Right after Claude starts, its first DevTools can take a while; retry ⌥⌘I once if ignored.
-        _ = await waitUntil(timeout: .seconds(3), interval: .milliseconds(50)) {
-            found = Automation.windows(of: pid).first { window in
-                !known.contains { CFEqual($0, window) } && Automation.isDevTools(window)
-            }
-            return found != nil
-        }
-        if found == nil {
-            focusClaudePageAndToggleDevTools()
-            _ = await waitUntil(timeout: .seconds(17), interval: .milliseconds(50)) {
-                found = Automation.windows(of: pid).first { window in
+
+        func waitForNewDevTools(timeout: Duration) async -> AXUIElement? {
+            var opened: AXUIElement?
+            _ = await waitUntil(timeout: timeout, interval: .milliseconds(50)) {
+                opened = Automation.windows(of: pid).first { window in
                     !known.contains { CFEqual($0, window) } && Automation.isDevTools(window)
                 }
-                return found != nil
+                return opened != nil
             }
+            return opened
+        }
+
+        await focusClaudePageAndToggleDevTools(useMenuFallback: false)
+        var found = await waitForNewDevTools(timeout: .seconds(3))
+        if found == nil {
+            Automation.showWebPages(true, of: pid)
+            await focusClaudePageAndToggleDevTools(useMenuFallback: true)
+            found = await waitForNewDevTools(timeout: .seconds(6))
+        }
+        if found == nil {
+            await focusClaudePageAndToggleDevTools(useMenuFallback: false)
+            found = await waitForNewDevTools(timeout: .seconds(6))
         }
         guard let devTools = found else {
-            message = "DevTools didn't open. Are mods turned on?"
+            let frontID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"
+            log("inDevTools failed: frontmost=\(frontID), windows=\(Automation.windowTitles(of: pid)), pageFound=\(claudePageEl != nil), devMode=\(developerMode)")
+            message = developerMode
+                ? "DevTools didn't open (Claude window wasn't focused). Bring Claude to front and retry."
+                : "DevTools didn't open. Are mods turned on?"
             return false
         }
         Automation.tuckAway(devTools)
+        if NSWorkspace.shared.frontmostApplication != claude {
+            claude.activate()
+            Automation.bringToFront(pid)
+            _ = await waitUntil(timeout: .milliseconds(500), interval: .milliseconds(30)) {
+                NSWorkspace.shared.frontmostApplication == claude
+            }
+        }
         Automation.focusWindow(devTools)
         try? await Task.sleep(for: .milliseconds(80))
 
